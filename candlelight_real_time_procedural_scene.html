@@ -1,0 +1,4394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Candlelight — Real-Time Procedural Scene</title>
+
+  <style>
+    /* Fullscreen black canvas with unobtrusive loading fade-in and discreet camera controls */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      color: #cbb89d;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+    }
+
+    #stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #stage canvas.dragging {
+      cursor: grabbing;
+    }
+
+    /* Discreet camera zoom & reset controls */
+    #cam-controls {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 14;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .cam-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 184, 108, 0.22);
+      background: rgba(12, 8, 6, 0.64);
+      color: rgba(240, 212, 174, 0.86);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.12s ease;
+    }
+
+    .cam-btn:hover {
+      background: rgba(34, 22, 13, 0.84);
+      border-color: rgba(255, 184, 108, 0.48);
+      color: #fff0d8;
+    }
+
+    .cam-btn:active {
+      transform: scale(0.94);
+    }
+
+    .cam-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    /* Subtle auto-fading controls hint */
+    #controls-hint {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      z-index: 12;
+      max-width: calc(100vw - 120px);
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(10, 7, 5, 0.56);
+      border: 1px solid rgba(255, 184, 108, 0.16);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(232, 205, 168, 0.74);
+      pointer-events: none;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #controls-hint.visible {
+      opacity: 1;
+    }
+
+    /* Unobtrusive loading fade-in overlay */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #000000;
+      opacity: 1;
+      transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    #loader.hidden {
+      opacity: 0;
+    }
+
+    #loader-label {
+      font-size: 11px;
+      letter-spacing: 0.32em;
+      text-transform: uppercase;
+      color: rgba(215, 185, 145, 0.45);
+      font-weight: 400;
+    }
+
+    /* Debug readout HUD — strictly hidden unless toggled via "D" key */
+    #debug-hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 15;
+      display: none;
+      padding: 8px 11px;
+      border-radius: 6px;
+      background: rgba(8, 6, 5, 0.82);
+      border: 1px solid rgba(255, 176, 96, 0.28);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #f0d5b0;
+      pointer-events: none;
+      white-space: pre;
+    }
+
+    #debug-hud.visible {
+      display: block;
+    }
+
+    /* WebGL fallback error display */
+    #error-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background-color: #050404;
+      text-align: center;
+    }
+
+    #error-overlay.visible {
+      display: flex;
+    }
+
+    #error-card {
+      max-width: 420px;
+      padding: 24px 28px;
+      border: 1px solid rgba(215, 185, 145, 0.18);
+      border-radius: 10px;
+      background: rgba(18, 13, 10, 0.9);
+      line-height: 1.55;
+      font-size: 14px;
+      color: #d8c7b0;
+    }
+
+    #error-card h1 {
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      color: #f0d7b4;
+    }
+  </style>
+
+  <!-- Three.js r160 Import Map via jsDelivr -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <div id="loader" aria-hidden="true">
+    <span id="loader-label">Igniting Scene</span>
+  </div>
+
+  <div id="debug-hud" aria-hidden="true"></div>
+
+  <div id="controls-hint" aria-hidden="true">Drag to orbit 360° · Scroll or pinch to zoom · Right-drag to pan · R to reset</div>
+
+  <div id="cam-controls" aria-label="Camera Controls">
+    <button id="btn-zoom-in" class="cam-btn" type="button" title="Zoom In (+)" aria-label="Zoom In">
+      <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    </button>
+    <button id="btn-zoom-out" class="cam-btn" type="button" title="Zoom Out (-)" aria-label="Zoom Out">
+      <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    </button>
+    <button id="btn-reset-view" class="cam-btn" type="button" title="Reset View (R)" aria-label="Reset View">
+      <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path></svg>
+    </button>
+  </div>
+
+  <div id="error-overlay" role="alert">
+    <div id="error-card">
+      <h1>WebGL Unavailable</h1>
+      <p id="error-message">Your browser or device could not initialize a WebGL context.</p>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+    import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+    import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    const IS_MOBILE =
+      /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+    // ===== CONFIG =====
+    // Central configuration for all tunable scene, material, geometry, flame, lighting, atmosphere, post & governor values.
+    const CONFIG = {
+      flickerAmount: 1.0,
+      fillLightIntensity: 1.10,
+      godRayStrength: 0.015,
+      bloomThreshold: 1.35,
+      bloomRadius: 0.58,
+      bloomKnee: 0.55,
+      vignetteStrength: 1.05,
+      dustCount: 150,
+      dustRadius: 0.50,
+
+      renderer: {
+        exposure: 0.88,
+        maxPixelRatio: 2.0,
+        minPixelRatio: 0.75,
+        msaaSamples: 4,
+        shadowMapSize: 2048,
+        governor: {
+          enabled: true,
+          windowSec: 2.0,
+          highFrameMs: 20.0,
+          lowFrameMs: 14.5,
+          recoveryWindows: 4
+        }
+      },
+      camera: {
+        baseFov: 35,
+        maxPortraitFov: 50,
+        near: 0.01,
+        far: 24.0,
+        basePosition: new THREE.Vector3(0.0, 0.105, 0.94),
+        horizonNdcY: -0.40,
+        portraitPullbackZ: 0.36,
+        portraitLiftY: 0.022,
+        controls: {
+          minDistance: 0.09,
+          maxDistance: 3.4,
+          minPolarAngle: 0.02,
+          maxPolarAngle: Math.PI * 0.72,
+          minCameraY: 0.016,
+          dampingFactor: 0.065,
+          rotateSpeed: 0.80,
+          zoomSpeed: 1.0,
+          panSpeed: 0.60,
+          panRadiusXZ: 0.45,
+          panMinY: 0.02,
+          panMaxY: 0.38,
+          keyOrbitSpeed: 1.35,
+          keyZoomFactor: 0.78
+        },
+        breathing: {
+          ampX: 0.00055,
+          ampY: 0.00045,
+          ampZ: 0.00030,
+          freqX: 0.37,
+          freqY: 0.29,
+          freqZ: 0.19,
+          targetScale: 0.35
+        }
+      },
+      room: {
+        table: {
+          width: 8.0,
+          depth: 4.0,
+          y: 0.0,
+          zCenter: 0.6,
+          plankWidth: 0.35,
+          grainFreqX: 1.15,
+          grainFreqZ: 11.5,
+          roughnessMin: 0.40,
+          roughnessMax: 0.56,
+          bumpStrength: 0.18,
+          diffuseSoftCap: 0.36,
+          nearDiffuseScale: 0.19,
+          farDiffuseScale: 0.42,
+          radialPoolFalloff: 2.45,
+          maxSpecularCap: 0.54,
+          streakStrength: 0.23,
+          streakHalfWidth: 0.102,
+          contactAoInnerR: 0.044,
+          contactAoOuterR: 0.090,
+          contactAoMin: 0.12,
+          penumbraSoftness: 0.90,
+          colorDark: new THREE.Color(0x120905),
+          colorMid: new THREE.Color(0x2a1810),
+          colorLight: new THREE.Color(0x3c2315),
+          reflection: {
+            width: 0.62,
+            length: 1.24,
+            yOffset: 0.0008,
+            zOffset: 0.46,
+            intensity: 0.35
+          }
+        },
+        wall: {
+          width: 8.0,
+          height: 6.0,
+          z: -1.4,
+          yCenter: 2.5,
+          roughness: 0.90,
+          bumpStrength: 0.58,
+          invSqDepth: 0.35,
+          centerGain: 1.48,
+          colorWarm: new THREE.Color(0xa6917c),
+          colorCool: new THREE.Color(0x6b5d50),
+          colorDark: new THREE.Color(0x3b332c)
+        }
+      },
+      candle: {
+        radius: 0.022,
+        height: 0.22,
+        burn: 0.0,
+        maxBurnDrop: 0.06,
+        radialSegments: IS_MOBILE ? 96 : 192,
+        heightSegments: IS_MOBILE ? 200 : 400,
+        dishFloorY: 0.0046,
+        baseEmbedY: 0.0040,
+        waxColor: new THREE.Color(0xf0e3c6),
+        waxDeepColor: new THREE.Color(0xdfbe84),
+        waxRoughness: 0.45,
+        waxSSSDeep: new THREE.Color(0xff5e12),
+        waxSSSShallow: new THREE.Color(0xffbe55),
+        wick: {
+          baseRadius: 0.0007,
+          tipRadius: 0.0005,
+          heightAbovePool: 0.012,
+          embedBelowPool: 0.002,
+          bendX: 0.00062,
+          bendZ: 0.00024,
+          charcoalColor: new THREE.Color(0x1a1410),
+          charDurationSec: 5.0,
+          charDelaySec: 0.45
+        },
+        dish: {
+          outerRadius: 0.0565,
+          rimHeight: 0.0148,
+          footRadius: 0.036,
+          radialSegments: IS_MOBILE ? 80 : 128,
+          metalness: 1.0,
+          roughness: 0.38,
+          envMapIntensity: 0.46,
+          colorBase: new THREE.Color(0x7a5a24),
+          colorHighlight: new THREE.Color(0xb68638),
+          colorPatina: new THREE.Color(0x160f07),
+          rimGlintStrength: 0.56
+        },
+        puddle: {
+          minRadius: 0.0255,
+          maxRadius: 0.0305,
+          meniscusHeight: 0.0030
+        }
+      },
+      flame: {
+        baseOffsetAboveWick: -0.0015,
+        radialSegments: 32,
+        heightSegments: 64,
+        uIntensity: 1.0,
+        uFlicker: 1.0,
+        uWind: new THREE.Vector2(0.0, 0.0),
+        uHeight: 1.0,
+        uBlowOut: 0.0,
+        layers: {
+          outer: {
+            height: 0.0365,
+            maxRadius: 0.0054,
+            cupBaseRadius: 0.0011,
+            yOffset: 0.0,
+            hdrScale: 1.65,
+            fresnelPower: 1.42,
+            noiseSpeed: 2.35,
+            noiseScale: 1.15
+          },
+          mid: {
+            height: 0.0315,
+            maxRadius: 0.0039,
+            cupBaseRadius: 0.00075,
+            yOffset: 0.0012,
+            hdrScale: 3.45,
+            fresnelPower: 1.75,
+            noiseSpeed: 2.90,
+            noiseScale: 1.35
+          },
+          core: {
+            height: 0.0245,
+            maxRadius: 0.0023,
+            cupBaseRadius: 0.00025,
+            yOffset: 0.0034,
+            hdrScale: 5.80,
+            fresnelPower: 2.10,
+            noiseSpeed: 3.30,
+            noiseScale: 1.50
+          }
+        },
+        halos: {
+          backOffset: 0.009,
+          innerSize: 0.32,
+          innerIntensity: 0.36,
+          outerSize: 0.68,
+          outerIntensity: 0.068
+        }
+      },
+      lighting: {
+        flamePosition: new THREE.Vector3(0.0, 0.262, 0.0),
+        color: 0xffb060,
+        intensity: 6.2,
+        distance: 2.6,
+        decay: 2.0,
+        shadowNear: 0.024,
+        shadowBias: -0.0005,
+        shadowNormalBias: 0.0005,
+        shadowRadius: 4.0,
+        bounceColor: 0xff8432,
+        bounceDistance: 1.62,
+        bounceDecay: 2.4,
+        localGlowColor: 0xff9b38,
+        localGlowIntensity: 0.28,
+        localGlowDistance: 0.34,
+        hemiSkyColor: 0x162440,
+        hemiGroundColor: 0x06080d,
+        hemiIntensity: 0.022,
+        flicker: {
+          mainLightGain: 0.22,
+          fillLightGain: 0.11,
+          haloGain: 0.085,
+          flameHeightGain: 0.14,
+          flameWidthGain: 0.06,
+          flameBrightGain: 0.24,
+          emberGain: 0.26,
+          jitterPosAmp: 0.0011,
+          gustMinInterval: 8.0,
+          gustMaxInterval: 20.0,
+          gustDurationMin: 1.5,
+          gustDurationMax: 2.7
+        }
+      },
+      atmosphere: {
+        dustBrightness: 0.22,
+        dustDriftSpeed: 0.085
+      },
+      post: {
+        bloomStrength: 0.46,
+        grain: 0.015,
+        aberration: 0.0012,
+        dofBlur: 0.0018,
+        exposure: 0.88
+      }
+    };
+
+    function applyMaxAnisotropy(texture, renderer) {
+      if (!texture || !renderer) return texture;
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      return texture;
+    }
+
+    // ===== NOISE GLSL =====
+    const NOISE_GLSL = /* glsl */ `
+      // --- Sin-free Hash Functions ---
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      float hash13(vec3 p3) {
+        p3 = fract(p3 * 0.1031);
+        p3 += dot(p3, p3.zyx + 31.32);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      vec2 hash22(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.xx + p3.yz) * p3.zy);
+      }
+
+      vec3 hash33(vec3 p3) {
+        p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yxz + 33.33);
+        return fract((p3.xxy + p3.yxx) * p3.zyx);
+      }
+
+      // --- 2D Value Noise (quintic C2 interpolation) ---
+      float vnoise2D(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+        float a = hash12(i + vec2(0.0, 0.0));
+        float b = hash12(i + vec2(1.0, 0.0));
+        float c = hash12(i + vec2(0.0, 1.0));
+        float d = hash12(i + vec2(1.0, 1.0));
+
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      // --- 3D Value Noise (quintic C2 interpolation) ---
+      float vnoise3D(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+        float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+        float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+        float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+        float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+        float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+        float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+        float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+        float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+
+        float nx00 = mix(n000, n100, u.x);
+        float nx10 = mix(n010, n110, u.x);
+        float nx01 = mix(n001, n101, u.x);
+        float nx11 = mix(n011, n111, u.x);
+
+        float nxy0 = mix(nx00, nx10, u.y);
+        float nxy1 = mix(nx01, nx11, u.y);
+
+        return mix(nxy0, nxy1, u.z);
+      }
+
+      // --- 3D Simplex Gradient Noise (returns [-1, 1]) ---
+      vec3 _nMod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 _nMod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 _nPermute(vec4 x) { return _nMod289(((x * 34.0) + 1.0) * x); }
+      vec4 _nTaylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+      float snoise3D(vec3 v) {
+        const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+        const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+        vec3 i  = floor(v + dot(v, C.yyy));
+        vec3 x0 = v - i + dot(i, C.xxx);
+
+        vec3 g = step(x0.yzx, x0.xyz);
+        vec3 l = 1.0 - g;
+        vec3 i1 = min(g.xyz, l.zxy);
+        vec3 i2 = max(g.xyz, l.zxy);
+
+        vec3 x1 = x0 - i1 + C.xxx;
+        vec3 x2 = x0 - i2 + C.yyy;
+        vec3 x3 = x0 - D.yyy;
+
+        i = _nMod289(i);
+        vec4 p = _nPermute(_nPermute(_nPermute(
+                  i.z + vec4(0.0, i1.z, i2.z, 1.0))
+                + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+                + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+        float n_ = 0.142857142857;
+        vec3 ns = n_ * D.wyz - D.xzx;
+
+        vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+
+        vec4 x_ = floor(j * ns.z);
+        vec4 y_ = floor(j - 7.0 * x_);
+
+        vec4 x = x_ * ns.x + ns.yyyy;
+        vec4 y = y_ * ns.x + ns.yyyy;
+        vec4 h = 1.0 - abs(x) - abs(y);
+
+        vec4 b0 = vec4(x.xy, y.xy);
+        vec4 b1 = vec4(x.zw, y.zw);
+
+        vec4 s0 = floor(b0) * 2.0 + 1.0;
+        vec4 s1 = floor(b1) * 2.0 + 1.0;
+        vec4 sh = -step(h, vec4(0.0));
+
+        vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+        vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+        vec3 p0 = vec3(a0.xy, h.x);
+        vec3 p1 = vec3(a0.zw, h.y);
+        vec3 p2 = vec3(a1.xy, h.z);
+        vec3 p3 = vec3(a1.zw, h.w);
+
+        vec4 norm = _nTaylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+        p0 *= norm.x;
+        p1 *= norm.y;
+        p2 *= norm.z;
+        p3 *= norm.w;
+
+        vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+        m = m * m;
+        return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+      }
+
+      // --- 5-Octave FBM (2D & 3D, normalized ~[0, 1]) ---
+      const mat2 _FBM_ROT2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+      float fbm2D(vec2 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        float norm = 0.0;
+        for (int i = 0; i < 5; i++) {
+          sum += amp * vnoise2D(p);
+          norm += amp;
+          p = _FBM_ROT2 * p * 2.03 + vec2(17.1, 31.7);
+          amp *= 0.5;
+        }
+        return sum / norm;
+      }
+
+      float fbm3D(vec3 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        float norm = 0.0;
+        for (int i = 0; i < 5; i++) {
+          sum += amp * (0.5 + 0.5 * snoise3D(p));
+          norm += amp;
+          p = p * 2.03 + vec3(19.3, 47.1, 11.7);
+          amp *= 0.5;
+        }
+        return sum / norm;
+      }
+
+      // --- 5-Octave Ridged Multifractal Noise (2D & 3D, normalized ~[0, 1]) ---
+      float ridgedFbm2D(vec2 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        float weight = 1.0;
+        float norm = 0.0;
+        for (int i = 0; i < 5; i++) {
+          float n = 1.0 - abs(vnoise2D(p) * 2.0 - 1.0);
+          n = n * n * weight;
+          weight = clamp(n * 1.8, 0.15, 1.0);
+          sum += n * amp;
+          norm += amp;
+          p = _FBM_ROT2 * p * 2.07 + vec2(13.7, 29.3);
+          amp *= 0.5;
+        }
+        return sum / norm;
+      }
+
+      float ridgedFbm3D(vec3 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        float weight = 1.0;
+        float norm = 0.0;
+        for (int i = 0; i < 5; i++) {
+          float n = 1.0 - abs(snoise3D(p));
+          n = n * n * weight;
+          weight = clamp(n * 1.8, 0.15, 1.0);
+          sum += n * amp;
+          norm += amp;
+          p = p * 2.05 + vec3(23.1, 13.7, 37.9);
+          amp *= 0.5;
+        }
+        return sum / norm;
+      }
+    `;
+
+    // ===== ROOM =====
+    // Dark walnut wood table with world-space XZ grain, plank seams, knots, dish contact AO,
+    // and view-aligned glossy reflection streak + additive flame reflection that tracks 360-degree orbiting.
+
+    function createWoodTableMaterial(sharedLightUniforms) {
+      const cfg = CONFIG.room.table;
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.48,
+        metalness: 0.02,
+        envMapIntensity: 0.02
+      });
+
+      mat.customProgramCacheKey = () => 'candle-proc-wood-v8';
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uPlankWidth = { value: cfg.plankWidth };
+        shader.uniforms.uGrainFreqX = { value: cfg.grainFreqX };
+        shader.uniforms.uGrainFreqZ = { value: cfg.grainFreqZ };
+        shader.uniforms.uRoughMin = { value: cfg.roughnessMin };
+        shader.uniforms.uRoughMax = { value: cfg.roughnessMax };
+        shader.uniforms.uBumpStrength = { value: cfg.bumpStrength };
+        shader.uniforms.uDiffuseSoftCap = { value: cfg.diffuseSoftCap };
+        shader.uniforms.uNearDiffuseScale = { value: cfg.nearDiffuseScale };
+        shader.uniforms.uFarDiffuseScale = { value: cfg.farDiffuseScale };
+        shader.uniforms.uRadialPoolFalloff = { value: cfg.radialPoolFalloff };
+        shader.uniforms.uMaxSpecularCap = { value: cfg.maxSpecularCap };
+        shader.uniforms.uStreakStrength = { value: cfg.streakStrength };
+        shader.uniforms.uStreakHalfWidth = { value: cfg.streakHalfWidth };
+        shader.uniforms.uContactAoInnerR = { value: cfg.contactAoInnerR };
+        shader.uniforms.uContactAoOuterR = { value: cfg.contactAoOuterR };
+        shader.uniforms.uContactAoMin = { value: cfg.contactAoMin };
+        shader.uniforms.uPenumbraSoftness = { value: cfg.penumbraSoftness };
+        shader.uniforms.uWoodDark = { value: cfg.colorDark.clone() };
+        shader.uniforms.uWoodMid = { value: cfg.colorMid.clone() };
+        shader.uniforms.uWoodLight = { value: cfg.colorLight.clone() };
+        shader.uniforms.uFlamePos = sharedLightUniforms.uFlamePos;
+        shader.uniforms.uLightColor = sharedLightUniforms.uLightColor;
+        shader.uniforms.uLightIntensity = sharedLightUniforms.uLightIntensity;
+        shader.uniforms.uFlameEnergy = sharedLightUniforms.uFlameEnergy;
+        shader.uniforms.uFlickerGain = sharedLightUniforms.uFlickerGain;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vWorldPos;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vWorldPos;
+            uniform float uPlankWidth;
+            uniform float uGrainFreqX;
+            uniform float uGrainFreqZ;
+            uniform float uRoughMin;
+            uniform float uRoughMax;
+            uniform float uBumpStrength;
+            uniform float uDiffuseSoftCap;
+            uniform float uNearDiffuseScale;
+            uniform float uFarDiffuseScale;
+            uniform float uRadialPoolFalloff;
+            uniform float uMaxSpecularCap;
+            uniform float uStreakStrength;
+            uniform float uStreakHalfWidth;
+            uniform float uContactAoInnerR;
+            uniform float uContactAoOuterR;
+            uniform float uContactAoMin;
+            uniform float uPenumbraSoftness;
+            uniform vec3 uWoodDark;
+            uniform vec3 uWoodMid;
+            uniform vec3 uWoodLight;
+            uniform vec3 uFlamePos;
+            uniform vec3 uLightColor;
+            uniform float uLightIntensity;
+            uniform float uFlameEnergy;
+            uniform float uFlickerGain;
+
+            ${NOISE_GLSL}
+
+            struct WoodSample {
+              float grain;
+              float pores;
+              float knotMask;
+              float seamMask;
+              float plankTone;
+              float height;
+            };
+
+            WoodSample sampleWoodXZ(vec2 xz) {
+              WoodSample ws;
+
+              float zShifted = xz.y + 0.14;
+              float plankIdx = floor(zShifted / uPlankWidth);
+              float plankV = fract(zShifted / uPlankWidth);
+
+              float edgeDist = min(plankV, 1.0 - plankV);
+              ws.seamMask = smoothstep(0.0025, 0.015, edgeDist);
+              float seamGroove = smoothstep(0.0, 0.011, edgeDist);
+
+              vec2 pRand = hash22(vec2(plankIdx, 37.3));
+              ws.plankTone = (pRand.x - 0.5) * 0.14;
+
+              vec2 p = vec2(
+                xz.x + pRand.x * 11.7,
+                xz.y + pRand.y * 6.3
+              );
+
+              float knotCellX = 1.65;
+              float kIdx = floor((p.x + plankIdx * 0.71) / knotCellX);
+              vec2 kRand = hash22(vec2(kIdx, plankIdx * 17.9 + 3.1));
+              float hasKnot = step(0.66, kRand.x);
+
+              vec2 knotCenter = vec2(
+                (kIdx + 0.28 + kRand.y * 0.44) * knotCellX - plankIdx * 0.71,
+                (plankIdx + 0.26 + fract(kRand.x * 9.7) * 0.48) * uPlankWidth - 0.14
+              );
+
+              vec2 dk = vec2((p.x - knotCenter.x) * 1.1, (xz.y - knotCenter.y) * 5.2);
+              float kDist = length(dk);
+              float kFlow = hasKnot * exp(-kDist * kDist * 26.0);
+              ws.knotMask = hasKnot * smoothstep(0.20, 0.04, kDist);
+
+              float warp = (fbm2D(vec2(p.x * 0.45, p.y * 1.15)) - 0.5) * 0.95;
+              warp += kFlow * sign(dk.y + 0.0001) * 0.55;
+
+              vec2 grainCoord = vec2(p.x * uGrainFreqX, p.y * uGrainFreqZ + warp * 2.2);
+              float grainFbm = fbm2D(grainCoord);
+              float softBands = 0.5 + 0.5 * sin((p.y * uGrainFreqZ * 0.55 + warp * 1.6 + grainFbm * 1.3) * 6.2831853);
+              float bands = mix(0.32, 0.78, softBands);
+
+              float pores = vnoise2D(vec2(p.x * 5.0, p.y * 50.0 + warp * 1.4));
+              ws.pores = smoothstep(0.18, 0.84, pores);
+
+              float combined = mix(grainFbm, bands, 0.36);
+              combined = mix(combined, 0.16, ws.knotMask * 0.68);
+              ws.grain = clamp(combined, 0.0, 1.0);
+
+              ws.height = (ws.grain - 0.5) * 0.36
+                        + (ws.pores - 0.5) * 0.18
+                        - ws.knotMask * 0.18
+                        - (1.0 - seamGroove) * 0.92;
+
+              return ws;
+            }
+            `
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            WoodSample woodMain = sampleWoodXZ(vWorldPos.xz);
+
+            float patina = fbm2D(vWorldPos.xz * 0.52 + vec2(3.1, -1.9));
+            vec3 woodAlbedo = mix(uWoodDark, uWoodMid, smoothstep(0.16, 0.66, woodMain.grain));
+            woodAlbedo = mix(woodAlbedo, uWoodLight, smoothstep(0.58, 0.94, woodMain.grain) * 0.46);
+            woodAlbedo *= (1.0 + woodMain.plankTone + (patina - 0.5) * 0.14);
+
+            woodAlbedo *= mix(0.80, 1.04, woodMain.pores);
+            woodAlbedo *= mix(0.34, 1.0, woodMain.seamMask);
+            woodAlbedo *= mix(1.0, 0.60, woodMain.knotMask);
+
+            diffuseColor.rgb *= woodAlbedo;
+
+            float wEps = 0.004;
+            float hX = sampleWoodXZ(vWorldPos.xz + vec2(wEps, 0.0)).height;
+            float hZ = sampleWoodXZ(vWorldPos.xz + vec2(0.0, wEps)).height;
+            float dHdX = clamp((hX - woodMain.height) / wEps, -6.0, 6.0);
+            float dHdZ = clamp((hZ - woodMain.height) / wEps, -6.0, 6.0);
+
+            vec3 woodWorldNormal = normalize(vec3(
+              -dHdX * uBumpStrength * 0.055,
+              1.0,
+              -dHdZ * uBumpStrength * 0.080
+            ));
+
+            float roughT = clamp(
+              0.46 + (0.5 - woodMain.grain) * 0.24 + (0.5 - woodMain.pores) * 0.18 + (patina - 0.5) * 0.14,
+              0.0,
+              1.0
+            );
+            float woodRough = mix(uRoughMin, uRoughMax, roughT);
+            woodRough = mix(0.78, woodRough, woodMain.seamMask);
+            `
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = woodRough;`
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            normal = normalize((viewMatrix * vec4(woodWorldNormal, 0.0)).xyz);`
+          )
+          .replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            float rDish = length(vWorldPos.xz);
+            float dishContactAO = mix(uContactAoMin, 1.0, smoothstep(uContactAoInnerR, uContactAoOuterR, rDish));
+            float softContactFeather = mix(0.76, 1.0, smoothstep(0.056, 0.115, rDish));
+            float totalDishAO = dishContactAO * softContactFeather;
+
+            vec3 toFlame = uFlamePos - vWorldPos;
+            float distFlame = length(toFlame);
+            vec3 flameDir = toFlame / max(distFlame, 0.0001);
+            float ndlTable = max(dot(woodWorldNormal, flameDir), 0.0);
+
+            vec2 dXZ = vWorldPos.xz - uFlamePos.xz;
+            float rTable = length(dXZ);
+            float nearTame = mix(uNearDiffuseScale, uFarDiffuseScale, smoothstep(0.05, 0.50, rTable));
+            float radialFalloff = exp(-rTable * rTable * uRadialPoolFalloff);
+
+            float invSq = 1.0 / (distFlame * distFlame + 0.055);
+            vec3 areaBounceDiffuse = diffuseColor.rgb * uLightColor * uFlameEnergy * 1.95 * ndlTable * invSq;
+            reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, max(reflectedLight.directDiffuse, areaBounceDiffuse), uPenumbraSoftness);
+            reflectedLight.directDiffuse *= nearTame * radialFalloff * totalDishAO;
+
+            float steadyNorm = 1.0 / max(uFlickerGain, 0.25);
+            vec3 steadyDiffuse = reflectedLight.directDiffuse * steadyNorm;
+            float diffLuma = dot(steadyDiffuse, vec3(0.2126, 0.7152, 0.0722));
+            steadyDiffuse *= uDiffuseSoftCap / (uDiffuseSoftCap + diffLuma);
+            reflectedLight.directDiffuse = steadyDiffuse * uFlickerGain * vec3(1.16, 0.85, 0.55);
+
+            reflectedLight.indirectDiffuse *= mix(0.18, 1.0, dishContactAO);
+
+            // Controlled view-aligned wood specular pulsing in sync with window.flameState
+            vec3 woodViewDir = normalize(cameraPosition - vWorldPos);
+            float grazingFade = smoothstep(0.03, 0.24, max(woodViewDir.y, 0.0));
+            reflectedLight.directSpecular *= 0.18 * mix(0.32, 1.0, grazingFade) * radialFalloff * dishContactAO;
+
+            float dishShadowClear = smoothstep(0.056, 0.105, rDish);
+            vec2 camVecXZ = cameraPosition.xz - uFlamePos.xz;
+            float camLenXZ = length(camVecXZ);
+            vec2 camDirXZ = camLenXZ > 0.0001 ? (camVecXZ / camLenXZ) : vec2(0.0, 1.0);
+            vec2 camRightXZ = vec2(-camDirXZ.y, camDirXZ.x);
+
+            float forwardZ = dot(dXZ, camDirXZ);
+            float lateralPos = dot(dXZ, camRightXZ);
+            float spreadWidth = uStreakHalfWidth + max(forwardZ, 0.0) * 0.10;
+            float lateral = lateralPos / spreadWidth;
+            float lateralMask = exp(-lateral * lateral);
+            float forwardMask = smoothstep(-0.01, 0.09, forwardZ) * exp(-max(forwardZ, 0.0) * 2.10);
+
+            float grainBreakup = mix(0.42, 1.28, woodMain.grain) * mix(0.75, 1.12, woodMain.pores) * woodMain.seamMask;
+            float viewSheen = clamp(pow(1.0 - max(woodViewDir.y, 0.0), 1.85), 0.22, 0.85);
+
+            vec3 streakTint = uLightColor * vec3(1.10, 0.74, 0.36);
+            vec3 warmStreak = streakTint
+              * uFlameEnergy
+              * uStreakStrength
+              * lateralMask
+              * forwardMask
+              * dishShadowClear
+              * grainBreakup
+              * viewSheen;
+
+            reflectedLight.directSpecular += warmStreak;
+
+            vec3 steadySpec = reflectedLight.directSpecular * steadyNorm;
+            float specLuma = dot(steadySpec, vec3(0.2126, 0.7152, 0.0722));
+            steadySpec *= uMaxSpecularCap / (uMaxSpecularCap + specLuma);
+            reflectedLight.directSpecular = min(steadySpec * uFlickerGain, vec3(uMaxSpecularCap * 1.35));
+            `
+          );
+      };
+
+      return mat;
+    }
+
+    function createTableFlameReflectionMesh(sharedLightUniforms) {
+      const rCfg = CONFIG.room.table.reflection;
+      const tCfg = CONFIG.room.table;
+
+      const geo = new THREE.PlaneGeometry(rCfg.width, rCfg.length, 1, 1);
+      geo.rotateX(-Math.PI * 0.5);
+
+      const vertexShader = /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `;
+
+      const fragmentShader = /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uFlamePos;
+        uniform float uFlameEnergy;
+        uniform vec2 uWind;
+        uniform vec2 uCamDirXZ;
+        uniform vec2 uCamRightXZ;
+        uniform float uIntensity;
+        uniform float uPlankWidth;
+        uniform float uGrainFreqX;
+        uniform float uGrainFreqZ;
+
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        ${NOISE_GLSL}
+
+        void main() {
+          float quadRadialAlpha = pow(1.0 - smoothstep(0.0, 0.5, length(vUv - 0.5)), 2.0);
+          if (quadRadialAlpha <= 0.0005) discard;
+
+          vec2 relXZ = vWorldPos.xz - uFlamePos.xz;
+          float zFromCandle = dot(relXZ, uCamDirXZ);
+          float xFromCandle = dot(relXZ, uCamRightXZ);
+          float rDish = length(vWorldPos.xz);
+
+          float dishClear = smoothstep(0.058, 0.115, rDish);
+          if (dishClear <= 0.001) discard;
+
+          float zNorm = clamp((zFromCandle - 0.055) / 0.80, 0.0, 1.0);
+          float longitudinalMask = smoothstep(0.0, 0.10, zNorm) * smoothstep(1.0, 0.35, zNorm);
+
+          float zShifted = vWorldPos.z + 0.14;
+          float plankV = fract(zShifted / uPlankWidth);
+          float seamMask = smoothstep(0.003, 0.017, min(plankV, 1.0 - plankV));
+          float grainWarp = (fbm2D(vec2(vWorldPos.x * 0.55, vWorldPos.z * 1.35)) - 0.5) * 0.85;
+          float woodGrain = fbm2D(vec2(vWorldPos.x * uGrainFreqX * 1.1, vWorldPos.z * uGrainFreqZ + grainWarp * 2.0));
+          float fineStreaks = vnoise2D(vec2(vWorldPos.x * 4.5, vWorldPos.z * 46.0));
+          float grainShimmer = mix(0.45, 1.35, smoothstep(0.20, 0.82, woodGrain)) * mix(0.72, 1.15, fineStreaks);
+
+          float windRight = dot(uWind, uCamRightXZ);
+          float swayX = windRight * 0.012 * zNorm
+                      + snoise3D(vec3(zFromCandle * 5.0, uTime * 2.4, 1.3)) * 0.0045 * (0.3 + zNorm);
+          float dx = xFromCandle - swayX;
+
+          float flippedProfile = mix(0.030, 0.072, smoothstep(0.0, 0.45, zNorm))
+                               + 0.024 * sin(clamp(zNorm * 1.25, 0.0, 1.0) * 3.14159);
+          float xSpread = flippedProfile * (0.88 + 0.28 * woodGrain);
+
+          float coreBand = exp(-(dx * dx) / (2.0 * xSpread * xSpread * 0.36));
+          float wideHalo = exp(-(dx * dx) / (2.0 * xSpread * xSpread * 1.85));
+
+          float longitudinalCore = smoothstep(0.0, 0.16, zNorm) * exp(-pow((zNorm - 0.28) / 0.36, 2.0));
+          float longitudinalTail = exp(-zNorm * 2.35);
+
+          float energy = (coreBand * longitudinalCore * 0.80 + wideHalo * longitudinalTail * 0.44);
+          energy *= dishClear * longitudinalMask * quadRadialAlpha * grainShimmer * seamMask;
+
+          vec3 deepAmber = vec3(0.88, 0.30, 0.04);
+          vec3 warmGold  = vec3(1.00, 0.68, 0.22);
+          vec3 col = mix(deepAmber, warmGold, clamp(coreBand * longitudinalCore * 1.15, 0.0, 1.0));
+
+          vec3 finalRefl = min(col * energy * uIntensity * uFlameEnergy, vec3(0.62));
+
+          gl_FragColor = vec4(max(finalRefl, vec3(0.0)), quadRadialAlpha);
+        }
+      `;
+
+      const mat = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: { value: 0.0 },
+          uFlamePos: sharedLightUniforms.uFlamePos,
+          uFlameEnergy: sharedLightUniforms.uFlameEnergy,
+          uWind: { value: new THREE.Vector2(0.0, 0.0) },
+          uCamDirXZ: { value: new THREE.Vector2(0.0, 1.0) },
+          uCamRightXZ: { value: new THREE.Vector2(-1.0, 0.0) },
+          uIntensity: { value: rCfg.intensity },
+          uPlankWidth: { value: tCfg.plankWidth },
+          uGrainFreqX: { value: tCfg.grainFreqX },
+          uGrainFreqZ: { value: tCfg.grainFreqZ }
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        toneMapped: false
+      });
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = 'TableFlameReflection';
+      mesh.position.set(0.0, rCfg.yOffset, rCfg.zOffset);
+      mesh.renderOrder = 4;
+      return { mesh, material: mat };
+    }
+
+    function createPlasterWallMaterial(sharedLightUniforms) {
+      const cfg = CONFIG.room.wall;
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: cfg.roughness,
+        metalness: 0.0,
+        side: THREE.FrontSide,
+        envMapIntensity: 0.0
+      });
+
+      mat.customProgramCacheKey = () => 'candle-proc-plaster-v6';
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWallRoughness = { value: cfg.roughness };
+        shader.uniforms.uBumpStrength = { value: cfg.bumpStrength };
+        shader.uniforms.uWallWarm = { value: cfg.colorWarm.clone() };
+        shader.uniforms.uWallCool = { value: cfg.colorCool.clone() };
+        shader.uniforms.uWallDark = { value: cfg.colorDark.clone() };
+        shader.uniforms.uInvSqDepth = { value: cfg.invSqDepth };
+        shader.uniforms.uCenterGain = { value: cfg.centerGain };
+        shader.uniforms.uFlamePos = sharedLightUniforms.uFlamePos;
+        shader.uniforms.uFlickerGain = sharedLightUniforms.uFlickerGain;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vWorldPos;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vWorldPos;
+            uniform float uWallRoughness;
+            uniform float uBumpStrength;
+            uniform vec3 uWallWarm;
+            uniform vec3 uWallCool;
+            uniform vec3 uWallDark;
+            uniform float uInvSqDepth;
+            uniform float uCenterGain;
+            uniform vec3 uFlamePos;
+            uniform float uFlickerGain;
+
+            ${NOISE_GLSL}
+
+            float samplePlasterHeight(vec2 xy) {
+              float trowel = fbm2D(xy * 1.15 + vec2(2.3, -1.7));
+              float mortar = 0.5 + 0.5 * snoise3D(vec3(xy * 3.6, 1.35));
+              float mortarFine = 0.5 + 0.5 * snoise3D(vec3(xy * 8.2, 4.7));
+              float ridges = ridgedFbm2D(xy * 2.2 + vec2(trowel * 0.35));
+              float grit = vnoise2D(xy * 42.0);
+              float pitMask = smoothstep(0.16, 0.30, mortar * 0.7 + mortarFine * 0.3);
+
+              return trowel * 0.44
+                   + mortar * 0.24
+                   + mortarFine * 0.12
+                   + ridges * 0.12
+                   + grit * 0.08
+                   - (1.0 - pitMask) * 0.14;
+            }
+            `
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            vec2 wallXY = vWorldPos.xy;
+            float hCenter = samplePlasterHeight(wallXY);
+
+            float blotchA = fbm2D(wallXY * 0.52 + vec2(7.1, 3.4));
+            float blotchB = fbm2D(wallXY * 1.30 + vec2(blotchA * 0.9, -2.6));
+            float fineGrain = vnoise2D(wallXY * 64.0);
+
+            vec3 plasterAlbedo = mix(uWallCool, uWallWarm, smoothstep(0.22, 0.78, blotchA));
+            plasterAlbedo = mix(uWallDark, plasterAlbedo, smoothstep(0.12, 0.70, blotchB) * 0.72 + 0.28);
+
+            float cavityAO = smoothstep(0.20, 0.70, hCenter);
+            plasterAlbedo *= mix(0.76, 1.08, cavityAO);
+            plasterAlbedo *= mix(0.92, 1.07, fineGrain);
+
+            float floorContactAO = smoothstep(0.0, 0.08, wallXY.y);
+            plasterAlbedo *= mix(0.72, 1.0, floorContactAO);
+
+            diffuseColor.rgb *= plasterAlbedo;
+
+            float pEps = 0.010;
+            float hRight = samplePlasterHeight(wallXY + vec2(pEps, 0.0));
+            float hUp    = samplePlasterHeight(wallXY + vec2(0.0, pEps));
+            float dHdx = clamp((hRight - hCenter) / pEps, -8.0, 8.0);
+            float dHdy = clamp((hUp - hCenter) / pEps, -8.0, 8.0);
+
+            vec3 plasterWorldNormal = normalize(vec3(
+              -dHdx * uBumpStrength * 0.062,
+              -dHdy * uBumpStrength * 0.062,
+              1.0
+            ));
+
+            float plasterRough = uWallRoughness + (fineGrain - 0.5) * 0.06 + (0.5 - blotchB) * 0.04;
+            plasterRough = clamp(plasterRough, 0.84, 0.97);
+            `
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = plasterRough;`
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            normal = normalize((viewMatrix * vec4(plasterWorldNormal, 0.0)).xyz);`
+          )
+          .replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            vec2 dWall = vWorldPos.xy - uFlamePos.xy;
+            float r2 = dot(dWall, dWall);
+            float d0 = uInvSqDepth * mix(0.95, 1.05, clamp((uFlickerGain - 0.75) * 2.0, 0.0, 1.0));
+            float invSqLambert = (d0 * d0 * d0) / pow(d0 * d0 + r2, 1.5);
+
+            reflectedLight.directDiffuse *= invSqLambert * uCenterGain;
+            reflectedLight.directDiffuse = min(reflectedLight.directDiffuse, vec3(0.92 * uFlickerGain));
+            reflectedLight.indirectDiffuse *= 0.42;
+            `
+          );
+      };
+
+      return mat;
+    }
+
+    function buildRoom(scene, sharedLightUniforms) {
+      const roomGroup = new THREE.Group();
+      roomGroup.name = 'Room';
+
+      const tableGeo = new THREE.PlaneGeometry(CONFIG.room.table.width, CONFIG.room.table.depth, 1, 1);
+      const tableMat = createWoodTableMaterial(sharedLightUniforms);
+      const tableMesh = new THREE.Mesh(tableGeo, tableMat);
+      tableMesh.rotation.x = -Math.PI * 0.5;
+      tableMesh.position.set(0.0, CONFIG.room.table.y, CONFIG.room.table.zCenter);
+      tableMesh.receiveShadow = true;
+      roomGroup.add(tableMesh);
+
+      const tableReflection = createTableFlameReflectionMesh(sharedLightUniforms);
+      roomGroup.add(tableReflection.mesh);
+
+      const wallGeo = new THREE.PlaneGeometry(CONFIG.room.wall.width, CONFIG.room.wall.height, 1, 1);
+      const wallMat = createPlasterWallMaterial(sharedLightUniforms);
+      const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+      wallMesh.rotation.set(0.0, 0.0, 0.0);
+      wallMesh.position.set(0.0, CONFIG.room.wall.yCenter, CONFIG.room.wall.z);
+      wallMesh.receiveShadow = true;
+      roomGroup.add(wallMesh);
+
+      scene.add(roomGroup);
+
+      const rCfg = CONFIG.room.table.reflection;
+      const lastCamDir = new THREE.Vector2(0.0, 1.0);
+
+      return {
+        roomGroup,
+        tableMesh,
+        wallMesh,
+        tableReflection,
+        update(time, windVec, camera) {
+          const u = tableReflection.material.uniforms;
+          u.uTime.value = time;
+          u.uWind.value.copy(windVec);
+
+          if (camera) {
+            const fPos = sharedLightUniforms.uFlamePos.value;
+            const dx = camera.position.x - fPos.x;
+            const dz = camera.position.z - fPos.z;
+            const lenXZ = Math.hypot(dx, dz);
+
+            if (lenXZ > 0.002) {
+              lastCamDir.set(dx / lenXZ, dz / lenXZ);
+            }
+
+            u.uCamDirXZ.value.copy(lastCamDir);
+            u.uCamRightXZ.value.set(-lastCamDir.y, lastCamDir.x);
+
+            tableReflection.mesh.position.set(
+              fPos.x + lastCamDir.x * rCfg.zOffset,
+              rCfg.yOffset,
+              fPos.z + lastCamDir.y * rCfg.zOffset
+            );
+            tableReflection.mesh.rotation.y = Math.atan2(lastCamDir.x, lastCamDir.y);
+
+            // Softly fade the grazing reflection sprite when looking straight down from overhead
+            const totalDist = Math.max(camera.position.distanceTo(fPos), 0.01);
+            const horizRatio = THREE.MathUtils.clamp(lenXZ / totalDist, 0.0, 1.0);
+            u.uIntensity.value = rCfg.intensity * smoothstepJS(0.15, 0.55, horizRatio);
+          }
+        }
+      };
+    }
+
+    // ===== CANDLE =====
+
+    function smoothstepJS(edge0, edge1, x) {
+      const t = Math.max(0.0, Math.min(1.0, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3.0 - 2.0 * t);
+    }
+
+    function smootherstepJS(edge0, edge1, x) {
+      const t = Math.max(0.0, Math.min(1.0, (x - edge0) / (edge1 - edge0)));
+      return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+
+    function wrapAngleJS(a) {
+      let r = (a + Math.PI) % (Math.PI * 2.0);
+      if (r < 0.0) r += Math.PI * 2.0;
+      return r - Math.PI;
+    }
+
+    function createCandleBodyGeometry() {
+      const cfg = CONFIG.candle;
+      const radialSegs = cfg.radialSegments;
+      const heightSegs = cfg.heightSegments;
+      const baseR = cfg.radius;
+      const baseH = cfg.height;
+
+      const drips = [
+        { angle: -0.05, width: 0.135, length: 0.108, depth: 0.0028, wiggle: 0.022, freq: 15.0, phase: 0.4 },
+        { angle:  0.46, width: 0.102, length: 0.066, depth: 0.0021, wiggle: 0.016, freq: 19.0, phase: 1.7 },
+        { angle:  0.96, width: 0.118, length: 0.094, depth: 0.0025, wiggle: 0.020, freq: 16.0, phase: 2.8 },
+        { angle:  1.42, width: 0.090, length: 0.045, depth: 0.0018, wiggle: 0.013, freq: 21.0, phase: 0.9 },
+        { angle:  1.96, width: 0.125, length: 0.126, depth: 0.0027, wiggle: 0.024, freq: 14.0, phase: 3.5 },
+        { angle:  2.52, width: 0.098, length: 0.074, depth: 0.0022, wiggle: 0.017, freq: 18.0, phase: 5.1 },
+        { angle:  3.08, width: 0.140, length: 0.102, depth: 0.0029, wiggle: 0.021, freq: 15.0, phase: 2.1 },
+        { angle:  3.94, width: 0.112, length: 0.082, depth: 0.0023, wiggle: 0.018, freq: 17.0, phase: 4.3 },
+        { angle:  5.18, width: 0.120, length: 0.096, depth: 0.0024, wiggle: 0.020, freq: 16.0, phase: 1.2 }
+      ];
+
+      function getRimHeight(theta) {
+        const tiltHigherLeft = Math.cos(theta - 2.75) * 0.0033;
+        const rimWave2 = Math.cos(theta * 2.0 - 0.65) * 0.0014;
+        const rimWave3 = Math.sin(theta * 3.0 + 1.10) * 0.00075;
+        const frontDa = wrapAngleJS(theta - Math.PI * 0.5);
+        const frontSaddle = -0.0023 * Math.exp(-(frontDa * frontDa) / 0.28);
+        return baseH + tiltHigherLeft + rimWave2 + rimWave3 + frontSaddle;
+      }
+
+      const poolCenterLocalY = baseH - 0.0062;
+      const lipThickness = 0.0034;
+      const lipRoundR = lipThickness * 0.5;
+
+      const vWallEnd = 0.80;
+      const vLipEnd = 0.88;
+
+      function evalCandleSurface(uNorm, vNorm, out) {
+        const uWrap = ((uNorm % 1.0) + 1.0) % 1.0;
+        const theta = uWrap * Math.PI * 2.0;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+
+        const yRim = getRimHeight(theta);
+        const lowWave =
+          Math.sin(theta * 2.0 + vNorm * 5.2) * 0.00018 +
+          Math.cos(theta * 3.0 - vNorm * 7.5 + 1.2) * 0.00011;
+
+        let r = baseR;
+        let y = 0.0;
+        let thinness = 0.0;
+        let dripVal = 0.0;
+        let poolVal = 0.0;
+
+        if (vNorm <= vWallEnd) {
+          const t = vNorm / vWallEnd;
+          const yWallTop = yRim - lipRoundR;
+          y = t * yWallTop;
+
+          const rimBulge = Math.exp(-Math.pow((t - 0.945) / 0.085, 2.0)) * 0.00110;
+          const subtleTaper = Math.sin(t * Math.PI) * 0.00028;
+          const baseFlare = Math.exp(-Math.pow(t / 0.050, 2.0)) * 0.00088;
+
+          const dropDist = Math.max(yRim - y, 0.0);
+          let dripDisp = 0.0;
+
+          for (let d = 0; d < drips.length; d++) {
+            const dr = drips[d];
+            const tipLen = Math.min(0.0075, dr.length * 0.24);
+            if (dropDist > dr.length + tipLen * 0.65) continue;
+
+            const meander = Math.sin(dropDist * dr.freq + dr.phase) * dr.wiggle * smootherstepJS(0.0, 0.025, dropDist);
+            const da = wrapAngleJS(theta - (dr.angle + meander));
+            const s = dropDist / dr.length;
+
+            const rimFlare = 1.0 + 0.44 * Math.exp(-s * s * 18.0);
+            const beadSwell = 1.0 + 0.34 * Math.exp(-Math.pow((s - 0.89) / 0.13, 2.0));
+            const localHalfW = dr.width * rimFlare * beadSwell;
+
+            if (Math.abs(da) > localHalfW * 1.15) continue;
+
+            const tipCenterDist = dr.length - tipLen;
+            const uAbs = Math.abs(da) / localHalfW;
+            const smoothArch = Math.pow(smootherstepJS(1.0, 0.0, uAbs), 1.18);
+
+            let profile = 0.0;
+            if (dropDist <= tipCenterDist) {
+              const gentleFlow = 0.90 + 0.10 * Math.sin(s * 9.5 + dr.phase);
+              const topBlend = 0.78 + 0.22 * smootherstepJS(0.0, 0.012, dropDist);
+              profile = smoothArch * gentleFlow * topBlend;
+            } else {
+              const vTip = (dropDist - tipCenterDist) / tipLen;
+              const q = Math.hypot(uAbs, vTip);
+              if (q < 1.0) {
+                const dome = Math.pow(smootherstepJS(1.0, 0.0, q), 1.18);
+                const tipSwell = 1.0 + 0.24 * Math.sin(Math.min(vTip, 1.0) * Math.PI);
+                profile = dome * tipSwell;
+              }
+            }
+
+            const contrib = dr.depth * profile;
+            const k = 0.00055;
+            const hMix = Math.max(k - Math.abs(dripDisp - contrib), 0.0) / k;
+            dripDisp = Math.max(dripDisp, contrib) + hMix * hMix * k * 0.25;
+          }
+
+          r = baseR + rimBulge + subtleTaper + baseFlare + lowWave + dripDisp;
+          dripVal = Math.min(dripDisp / 0.0023, 1.0);
+          thinness = Math.min(1.0, smoothstepJS(0.66, 1.0, t) * 0.72 + dripVal * 0.65);
+        } else if (vNorm <= vLipEnd) {
+          const sLip = (vNorm - vWallEnd) / (vLipEnd - vWallEnd);
+          const arcAngle = sLip * Math.PI * 0.92;
+
+          let topDripCarry = 0.0;
+          for (let d = 0; d < drips.length; d++) {
+            const dr = drips[d];
+            const da = wrapAngleJS(theta - dr.angle);
+            const uAbs = Math.abs(da) / (dr.width * 1.44);
+            if (uAbs < 1.0) {
+              const carry = dr.depth * 0.78 * Math.pow(smootherstepJS(1.0, 0.0, uAbs), 1.18);
+              topDripCarry = Math.max(topDripCarry, carry);
+            }
+          }
+
+          const wallTopR = baseR + 0.00084 + lowWave + topDripCarry * smootherstepJS(1.0, 0.0, sLip);
+          const lipCenterR = wallTopR - lipRoundR;
+          const lipCenterY = yRim - lipRoundR;
+
+          r = lipCenterR + Math.cos(arcAngle) * lipRoundR;
+          y = lipCenterY + Math.sin(arcAngle) * lipRoundR;
+
+          thinness = 0.96;
+          dripVal = Math.min(topDripCarry / 0.0023, 1.0) * (1.0 - sLip);
+          poolVal = smoothstepJS(0.55, 1.0, sLip) * 0.45;
+        } else {
+          const sPool = (vNorm - vLipEnd) / (1.0 - vLipEnd);
+          const rInnerStart = baseR + 0.00084 + lowWave - lipThickness * 0.97;
+          const rFrac = 1.0 - sPool;
+          r = Math.max(0.00008, rInnerStart * rFrac);
+
+          const yInnerLip = yRim - lipRoundR + Math.sin(Math.PI * 0.92) * lipRoundR;
+          const basinT = 1.0 - Math.pow(Math.max(rFrac, 0.0), 1.65);
+          const craterDip = -0.0018 * Math.exp(-Math.pow(r / 0.0052, 2.0));
+
+          y = yInnerLip * (1.0 - basinT) + (poolCenterLocalY + 0.0014) * basinT + craterDip;
+          thinness = 0.82 - sPool * 0.25;
+          poolVal = 0.45 + 0.55 * smoothstepJS(0.0, 0.28, sPool);
+        }
+
+        out.x = r * cosT;
+        out.y = y;
+        out.z = r * sinT;
+        out.thinness = thinness;
+        out.dripVal = dripVal;
+        out.poolVal = poolVal;
+      }
+
+      const rowStride = radialSegs + 1;
+      const vertCount = (heightSegs + 1) * rowStride;
+
+      const positions = new Float32Array(vertCount * 3);
+      const normals = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+      const waxThickness = new Float32Array(vertCount);
+      const dripMaskAttr = new Float32Array(vertCount);
+      const poolMaskAttr = new Float32Array(vertCount);
+
+      const pC = { x: 0, y: 0, z: 0, thinness: 0, dripVal: 0, poolVal: 0 };
+      const pUm = { x: 0, y: 0, z: 0, thinness: 0, dripVal: 0, poolVal: 0 };
+      const pUp = { x: 0, y: 0, z: 0, thinness: 0, dripVal: 0, poolVal: 0 };
+      const pVm = { x: 0, y: 0, z: 0, thinness: 0, dripVal: 0, poolVal: 0 };
+      const pVp = { x: 0, y: 0, z: 0, thinness: 0, dripVal: 0, poolVal: 0 };
+
+      const du = 0.0006;
+      const dv = 0.0004;
+
+      for (let iv = 0; iv <= heightSegs; iv++) {
+        const vNorm = iv / heightSegs;
+        const vMinus = Math.max(0.0, vNorm - dv);
+        const vPlus = Math.min(1.0, vNorm + dv);
+
+        for (let iu = 0; iu <= radialSegs; iu++) {
+          const uNorm = iu / radialSegs;
+
+          evalCandleSurface(uNorm, vNorm, pC);
+          evalCandleSurface(uNorm - du, vNorm, pUm);
+          evalCandleSurface(uNorm + du, vNorm, pUp);
+          evalCandleSurface(uNorm, vMinus, pVm);
+          evalCandleSurface(uNorm, vPlus, pVp);
+
+          const idx = iv * rowStride + iu;
+          positions[idx * 3]     = pC.x;
+          positions[idx * 3 + 1] = pC.y;
+          positions[idx * 3 + 2] = pC.z;
+
+          uvs[idx * 2]     = uNorm;
+          uvs[idx * 2 + 1] = vNorm;
+
+          waxThickness[idx] = pC.thinness;
+          dripMaskAttr[idx] = pC.dripVal;
+          poolMaskAttr[idx] = pC.poolVal;
+
+          const tux = pUp.x - pUm.x;
+          const tuy = pUp.y - pUm.y;
+          const tuz = pUp.z - pUm.z;
+
+          const tvx = pVp.x - pVm.x;
+          const tvy = pVp.y - pVm.y;
+          const tvz = pVp.z - pVm.z;
+
+          let nx = tvy * tuz - tvz * tuy;
+          let ny = tvz * tux - tvx * tuz;
+          let nz = tvx * tuy - tvy * tux;
+          const len = Math.hypot(nx, ny, nz);
+
+          if (vNorm > 0.994 || len < 1e-10) {
+            nx = 0.0;
+            ny = 1.0;
+            nz = 0.0;
+          } else {
+            nx /= len;
+            ny /= len;
+            nz /= len;
+          }
+
+          normals[idx * 3]     = nx;
+          normals[idx * 3 + 1] = ny;
+          normals[idx * 3 + 2] = nz;
+        }
+      }
+
+      const indices = [];
+      for (let iv = 0; iv < heightSegs; iv++) {
+        for (let iu = 0; iu < radialSegs; iu++) {
+          const i00 = iv * rowStride + iu;
+          const i01 = i00 + 1;
+          const i10 = (iv + 1) * rowStride + iu;
+          const i11 = i10 + 1;
+
+          indices.push(i00, i10, i01);
+          indices.push(i10, i11, i01);
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setAttribute('aWaxThickness', new THREE.BufferAttribute(waxThickness, 1));
+      geometry.setAttribute('aDripMask', new THREE.BufferAttribute(dripMaskAttr, 1));
+      geometry.setAttribute('aPoolMask', new THREE.BufferAttribute(poolMaskAttr, 1));
+      geometry.setIndex(indices);
+
+      return { geometry, poolCenterLocalY };
+    }
+
+    function createWaxMaterial(sharedLightUniforms, burnUniforms, isPuddle = false) {
+      const cfg = CONFIG.candle;
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: cfg.waxColor.clone(),
+        roughness: isPuddle ? 0.34 : cfg.waxRoughness,
+        metalness: 0.0,
+        clearcoat: isPuddle ? 0.26 : 0.14,
+        clearcoatRoughness: isPuddle ? 0.28 : 0.40,
+        reflectivity: 0.38,
+        envMapIntensity: 0.05
+      });
+
+      mat.customProgramCacheKey = () => (isPuddle ? 'candle-wax-puddle-v8' : 'candle-wax-body-v8');
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uFlamePos = sharedLightUniforms.uFlamePos;
+        shader.uniforms.uLightColor = sharedLightUniforms.uLightColor;
+        shader.uniforms.uLightIntensity = sharedLightUniforms.uLightIntensity;
+        shader.uniforms.uFlameEnergy = sharedLightUniforms.uFlameEnergy;
+        shader.uniforms.uFlickerGain = sharedLightUniforms.uFlickerGain;
+        shader.uniforms.uBurnDrop = burnUniforms.uBurnDrop;
+        shader.uniforms.uCandleBaseY = { value: cfg.baseEmbedY };
+        shader.uniforms.uCandleHeight = { value: cfg.height };
+        shader.uniforms.uWaxDeep = { value: cfg.waxDeepColor.clone() };
+        shader.uniforms.uSSSDeep = { value: cfg.waxSSSDeep.clone() };
+        shader.uniforms.uSSSShallow = { value: cfg.waxSSSShallow.clone() };
+        shader.uniforms.uIsPuddle = { value: isPuddle ? 1.0 : 0.0 };
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            attribute float aWaxThickness;
+            attribute float aDripMask;
+            attribute float aPoolMask;
+            uniform float uBurnDrop;
+            uniform float uIsPuddle;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying vec3 vLocalPos;
+            varying float vWaxThickness;
+            varying float vDripMask;
+            varying float vPoolMask;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            if (uIsPuddle < 0.5 && uBurnDrop > 0.0) {
+              float meltMask = smoothstep(0.015, 0.085, transformed.y);
+              transformed.y = max(0.0, transformed.y - uBurnDrop * meltMask);
+            }`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vLocalPos = transformed;
+            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+            vWaxThickness = aWaxThickness;
+            vDripMask = aDripMask;
+            vPoolMask = aPoolMask;`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying vec3 vLocalPos;
+            varying float vWaxThickness;
+            varying float vDripMask;
+            varying float vPoolMask;
+            uniform vec3 uFlamePos;
+            uniform vec3 uLightColor;
+            uniform float uLightIntensity;
+            uniform float uFlameEnergy;
+            uniform float uFlickerGain;
+            uniform float uBurnDrop;
+            uniform float uCandleBaseY;
+            uniform float uCandleHeight;
+            uniform vec3 uWaxDeep;
+            uniform vec3 uSSSDeep;
+            uniform vec3 uSSSShallow;
+            uniform float uIsPuddle;
+
+            ${NOISE_GLSL}
+
+            float sampleWaxMicroHeight(vec3 p) {
+              float streaks = fbm2D(vec2(atan(p.z, p.x) * 8.5, p.y * 13.0));
+              float softWave = 0.5 + 0.5 * snoise3D(p * 62.0);
+              float microGrain = 0.5 + 0.5 * snoise3D(p * 175.0);
+              return streaks * 0.42 + softWave * 0.36 + microGrain * 0.22;
+            }
+            `
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float effCandleHeight = max(uCandleHeight - uBurnDrop, 0.03);
+            float hFrac = clamp((vWorldPos.y - uCandleBaseY) / effCandleHeight, 0.0, 1.0);
+            float waxAngle = atan(vLocalPos.z, vLocalPos.x);
+            float vStreaks = fbm2D(vec2(waxAngle * 8.5 + 1.3, vLocalPos.y * 16.0));
+            float waxMottle = 0.5 + 0.5 * snoise3D(vLocalPos * 55.0);
+
+            vec3 waxTint = mix(uWaxDeep, vec3(1.0, 0.96, 0.87), smoothstep(0.0, 0.85, hFrac) * 0.62 + 0.38);
+            waxTint *= mix(0.94, 1.04, vStreaks);
+            waxTint *= mix(0.96, 1.04, waxMottle);
+            waxTint = mix(waxTint, vec3(1.04, 0.99, 0.89), vDripMask * 0.32);
+
+            diffuseColor.rgb *= waxTint;
+
+            float mEps = 0.0009;
+            float mC = sampleWaxMicroHeight(vLocalPos);
+            float mX = sampleWaxMicroHeight(vLocalPos + vec3(mEps, 0.0, 0.0));
+            float mY = sampleWaxMicroHeight(vLocalPos + vec3(0.0, mEps, 0.0));
+            float mZ = sampleWaxMicroHeight(vLocalPos + vec3(0.0, 0.0, mEps));
+            vec3 microGrad = vec3(mX - mC, mY - mC, mZ - mC) / mEps;
+            vec3 waxWorldN = normalize(vWorldNormal - microGrad * 0.00042);
+
+            float waxRough = mix(0.45, 0.34, uIsPuddle);
+            waxRough += (0.5 - vStreaks) * 0.07 + (waxMottle - 0.5) * 0.05;
+            waxRough = mix(waxRough, 0.32, vDripMask * 0.45);
+            waxRough = mix(waxRough, 0.24, vPoolMask * 0.65);
+            waxRough = clamp(waxRough, 0.22, 0.62);
+            `
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = waxRough;`
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            normal = normalize((viewMatrix * vec4(waxWorldN, 0.0)).xyz);`
+          )
+          .replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            vec3 N = normalize(waxWorldN);
+            vec3 V = normalize(cameraPosition - vWorldPos);
+            vec3 toLight = uFlamePos - vWorldPos;
+            float dLight = length(toLight);
+            vec3 L = toLight / max(dLight, 0.0001);
+
+            float lightScale = uFlameEnergy;
+            float topY = uCandleBaseY + effCandleHeight;
+            float dropFromTop = max(topY - vWorldPos.y, 0.0);
+
+            float steadyNorm = 1.0 / max(uFlickerGain, 0.25);
+            vec3 steadyWaxDiff = reflectedLight.directDiffuse * steadyNorm;
+            float rawDiffLuma = dot(steadyWaxDiff, vec3(0.2126, 0.7152, 0.0722));
+            steadyWaxDiff *= 0.84 / (0.84 + rawDiffLuma);
+            reflectedLight.directDiffuse = steadyWaxDiff * uFlickerGain;
+
+            // 1. Wrapped diffuse from the flame
+            float ndlWrap = clamp((dot(N, L) + 0.62) / 1.62, 0.0, 1.0);
+            float distAtten = 1.0 / (dLight * dLight + 0.022);
+            float cylShape = mix(0.44, 1.0, pow(max(dot(N, V), 0.0), 0.58));
+            vec3 wrapDiffuse = diffuseColor.rgb * uLightColor * lightScale * 0.026 * ndlWrap * distAtten * cylShape;
+
+            // 2. Fake Subsurface Scattering (SSS) directly coupled to window.flameState
+            float shallowSSS = exp(-dropFromTop * 29.0);
+            float deepSSS    = exp(-dropFromTop * 10.5);
+            float thicknessBoost = mix(0.38, 1.45, clamp(vWaxThickness, 0.0, 1.0));
+            float dripGlowBoost  = 1.0 + vDripMask * 0.65;
+            float poolGlowBoost  = 1.0 + vPoolMask * 0.72;
+
+            float viewBack = pow(clamp(dot(-L, V) * 0.5 + 0.5, 0.0, 1.0), 1.6);
+            float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 1.8);
+
+            vec3 sssColor = uSSSDeep * deepSSS * 0.80 + uSSSShallow * shallowSSS * 1.08;
+            float sssRadial = mix(0.75, 1.15, cylShape) * (0.72 + 0.35 * viewBack + 0.25 * rimTrans);
+            vec3 sssContribution = sssColor
+              * lightScale
+              * thicknessBoost
+              * dripGlowBoost
+              * poolGlowBoost
+              * sssRadial
+              * (1.0 - uIsPuddle * 0.85)
+              * 0.52;
+
+            float flameProx = exp(-dLight * 36.0) * (1.0 - uIsPuddle);
+            vec3 crownGlow = vec3(1.0, 0.62, 0.18) * flameProx * uFlameEnergy * (0.20 + 0.45 * vPoolMask + 0.35 * shallowSSS);
+
+            // 3. Soft Fresnel rim highlight
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
+            float upperMask = smoothstep(0.04, 0.85, hFrac);
+            vec3 rimGlow = mix(uSSSDeep, uLightColor, 0.55)
+              * lightScale
+              * fresnel
+              * (0.12 + 0.24 * upperMask)
+              * (1.0 - uIsPuddle * 0.75);
+
+            // 4. Grounded base AO
+            float baseAO = mix(0.42, 1.0, smoothstep(0.0, 0.044, vWorldPos.y - uCandleBaseY));
+            float puddleAO = mix(1.0, smoothstep(0.032, 0.021, length(vLocalPos.xz)) * 0.35 + 0.45, uIsPuddle);
+            float totalAO = baseAO * puddleAO;
+
+            // 5. Warm cream-yellow lower-wax scatter pulsing gently with the flame
+            vec3 warmWaxAmbient = diffuseColor.rgb
+              * vec3(1.12, 0.76, 0.32)
+              * mix(0.048, 0.095, hFrac)
+              * mix(0.50, 1.0, cylShape)
+              * lightScale
+              * (1.0 - uIsPuddle * 0.55);
+
+            reflectedLight.directDiffuse = (reflectedLight.directDiffuse + wrapDiffuse) * totalAO
+              + (sssContribution + crownGlow) * mix(0.55, 1.0, totalAO);
+            reflectedLight.indirectDiffuse = (reflectedLight.indirectDiffuse * vec3(0.55, 0.42, 0.26) + warmWaxAmbient) * totalAO;
+            reflectedLight.directSpecular *= mix(0.40, 1.0, totalAO);
+            reflectedLight.directSpecular += rimGlow;
+
+            float maxWaxLuma = mix(0.88, 1.48, smoothstep(0.86, 1.0, hFrac)) * uFlickerGain;
+            float waxTotalLuma = dot(reflectedLight.directDiffuse + reflectedLight.directSpecular, vec3(0.2126, 0.7152, 0.0722));
+            if (waxTotalLuma > maxWaxLuma) {
+              float clampScale = maxWaxLuma / max(waxTotalLuma, 0.0001);
+              reflectedLight.directDiffuse *= clampScale;
+              reflectedLight.directSpecular *= clampScale;
+            }
+            `
+          );
+      };
+
+      return mat;
+    }
+
+    // Thin charred cotton wick: 0.7 mm base tapering to 0.5 mm tip, 1.2 cm visible, gentle S-curve (~6 deg top lean),
+    // charcoal #1a1410 with faint fibrous noise, subtle twist in normal only, and dim orange 2 mm ember tip.
+    function createWickMesh(poolCenterWorldY, sharedLightUniforms, wickUniforms) {
+      const wCfg = CONFIG.candle.wick;
+      const startY = poolCenterWorldY - wCfg.embedBelowPool;
+      const topY = poolCenterWorldY + wCfg.heightAbovePool;
+      const totalLen = topY - startY;
+
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.0,               startY,                   0.0),
+        new THREE.Vector3(-0.00022,          startY + totalLen * 0.34, wCfg.bendZ * 0.28),
+        new THREE.Vector3(wCfg.bendX * 0.29, startY + totalLen * 0.70, wCfg.bendZ * 0.76),
+        new THREE.Vector3(wCfg.bendX,        topY,                     wCfg.bendZ)
+      ]);
+
+      const tubularSegs = 40;
+      const radialSegs = 16;
+      const geo = new THREE.TubeGeometry(curve, tubularSegs, wCfg.baseRadius, radialSegs, false);
+
+      const posAttr = geo.attributes.position;
+      const uvAttr = geo.attributes.uv;
+      const centerPt = new THREE.Vector3();
+      const vPos = new THREE.Vector3();
+      const radialVec = new THREE.Vector3();
+
+      const tipRatio = wCfg.tipRadius / Math.max(wCfg.baseRadius, 0.0001);
+
+      for (let i = 0; i < posAttr.count; i++) {
+        const tLen = Math.min(Math.max(uvAttr.getX(i), 0.0), 1.0);
+        curve.getPointAt(tLen, centerPt);
+        vPos.fromBufferAttribute(posAttr, i);
+        radialVec.subVectors(vPos, centerPt);
+
+        let scaleR = THREE.MathUtils.lerp(1.0, tipRatio, tLen);
+
+        if (tLen > 0.93) {
+          const s = (tLen - 0.93) / 0.07;
+          const capClose = Math.sqrt(Math.max(0.0, 1.0 - s * s));
+          scaleR *= Math.max(capClose, 0.08);
+        }
+
+        vPos.copy(centerPt).addScaledVector(radialVec, scaleR);
+        posAttr.setXYZ(i, vPos.x, vPos.y, vPos.z);
+      }
+      posAttr.needsUpdate = true;
+      geo.computeVertexNormals();
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.02
+      });
+
+      mat.customProgramCacheKey = () => 'candle-thin-cotton-wick-v6';
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWickChar = wickUniforms.uWickChar;
+        shader.uniforms.uEmberIntensity = wickUniforms.uEmberIntensity;
+        shader.uniforms.uTime = wickUniforms.uTime;
+        shader.uniforms.uCharcoalColor = { value: wCfg.charcoalColor.clone() };
+        shader.uniforms.uEmberStartT = { value: Math.max(0.0, (totalLen - 0.002) / Math.max(totalLen, 0.001)) };
+        shader.uniforms.uFlamePos = sharedLightUniforms.uFlamePos;
+        shader.uniforms.uLightColor = sharedLightUniforms.uLightColor;
+        shader.uniforms.uFlameEnergy = sharedLightUniforms.uFlameEnergy;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec2 vWickUv;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vWickUv = uv;
+            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec2 vWickUv;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            uniform float uWickChar;
+            uniform float uEmberIntensity;
+            uniform float uTime;
+            uniform vec3 uCharcoalColor;
+            uniform float uEmberStartT;
+            uniform vec3 uFlamePos;
+            uniform vec3 uLightColor;
+            uniform float uFlameEnergy;
+
+            ${NOISE_GLSL}`
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float wLen = vWickUv.x;
+            float wCirc = vWickUv.y;
+
+            float fiberFine = vnoise2D(vec2(wCirc * 28.0 + wLen * 22.0, wLen * 110.0));
+            float fiberSoft = fbm2D(vec2(wCirc * 10.0 + wLen * 14.0, wLen * 42.0));
+            float fiberMask = clamp(fiberFine * 0.55 + fiberSoft * 0.45, 0.0, 1.0);
+
+            vec3 cottonClean = mix(vec3(0.76, 0.71, 0.62), vec3(0.96, 0.93, 0.86), fiberMask);
+            float waxSoak = 1.0 - smoothstep(0.0, 0.22, wLen);
+            cottonClean = mix(cottonClean, vec3(0.74, 0.64, 0.48), waxSoak * 0.42);
+
+            float burnNoise = (vnoise2D(vec2(wCirc * 5.0, wLen * 16.0)) - 0.5) * 0.05;
+            float charFront = mix(1.08, 0.14, clamp(uWickChar, 0.0, 1.0)) + burnNoise;
+            float charAmt = smoothstep(charFront - 0.08, charFront + 0.08, wLen);
+
+            vec3 scorchedEdge = vec3(0.055, 0.036, 0.024) * mix(0.85, 1.15, fiberMask);
+            vec3 charcoalDark = uCharcoalColor * mix(0.78, 1.24, fiberMask);
+
+            vec3 wickAlbedo = cottonClean;
+            wickAlbedo = mix(wickAlbedo, scorchedEdge, smoothstep(0.04, 0.42, charAmt));
+            wickAlbedo = mix(wickAlbedo, charcoalDark, smoothstep(0.36, 0.85, charAmt));
+
+            diffuseColor.rgb *= wickAlbedo;
+
+            float twistGrad = cos((wCirc * 2.0 + wLen * 11.0) * 6.2831853) * 0.075;
+            float fiberGrad = (fiberFine - 0.5) * 0.08;
+            vec3 wUp = vec3(0.0, 1.0, 0.0);
+            vec3 wTan = normalize(cross(wUp, vWorldNormal) + vec3(1e-5, 0.0, 0.0));
+            vec3 wickWorldN = normalize(vWorldNormal + wTan * (twistGrad + fiberGrad) + wUp * (twistGrad * 0.35));
+            `
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            normal = normalize((viewMatrix * vec4(wickWorldN, 0.0)).xyz);`
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+            float tipZone = smoothstep(uEmberStartT - 0.018, uEmberStartT + 0.065, wLen);
+            float emberNoiseA = 0.5 + 0.5 * snoise3D(vec3(vWorldPos * 360.0 + vec3(0.0, -uTime * 1.9, uTime * 0.6)));
+            float emberNoiseB = 0.5 + 0.5 * snoise3D(vec3(vWorldPos * 720.0 + vec3(uTime * 0.9, -uTime * 2.8, 0.0)));
+            float hotMask = tipZone * (0.55 + 0.45 * emberNoiseA);
+
+            vec3 dimEmber   = vec3(0.42, 0.055, 0.005);
+            vec3 warmEmber  = vec3(0.95, 0.25, 0.020);
+            vec3 tipSpeck   = vec3(1.00, 0.48, 0.085);
+
+            vec3 emberCol = mix(dimEmber, warmEmber, smoothstep(0.15, 0.72, hotMask));
+            emberCol = mix(emberCol, tipSpeck, smoothstep(0.70, 0.96, hotMask * (0.72 + 0.42 * emberNoiseB)) * smoothstep(0.93, 1.0, wLen));
+
+            totalEmissiveRadiance += emberCol * tipZone * uEmberIntensity * 0.92;
+            `
+          )
+          .replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            vec3 wN = normalize(wickWorldN);
+            vec3 wV = normalize(cameraPosition - vWorldPos);
+            float wickFacing = 0.45 + 0.55 * max(dot(wN, wV), 0.0);
+            float litFactor = clamp(uFlameEnergy, 0.0, 1.4);
+
+            float wickDiffLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+            reflectedLight.directDiffuse *= 0.45 / (0.45 + wickDiffLuma);
+
+            float charFade = 1.0 - charAmt * 0.78;
+            vec3 cottonLift = diffuseColor.rgb * mix(vec3(0.16, 0.14, 0.12), uLightColor * 0.42, litFactor) * wickFacing * (0.35 + 0.65 * charFade);
+            float subtleRim = pow(1.0 - max(dot(wN, wV), 0.0), 2.8) * litFactor * 0.055 * smoothstep(0.15, 0.95, wLen);
+            reflectedLight.directDiffuse += cottonLift + uLightColor * subtleRim;
+            `
+          );
+      };
+
+      const wickMesh = new THREE.Mesh(geo, mat);
+      wickMesh.name = 'CandleWick';
+      wickMesh.castShadow = true;
+      wickMesh.receiveShadow = true;
+
+      return { wickMesh, baseTipWorldPos: curve.getPointAt(1.0).clone() };
+    }
+
+    function createBrassDishMesh(sharedLightUniforms) {
+      const dCfg = CONFIG.candle.dish;
+      const floorY = CONFIG.candle.dishFloorY;
+
+      const profile = [
+        new THREE.Vector2(0.0000, 0.0014),
+        new THREE.Vector2(0.0285, 0.0014),
+        new THREE.Vector2(0.0315, 0.0002),
+        new THREE.Vector2(0.0332, 0.0000),
+        new THREE.Vector2(0.0368, 0.0000),
+        new THREE.Vector2(0.0384, 0.0009),
+        new THREE.Vector2(0.0432, 0.0038),
+        new THREE.Vector2(0.0492, 0.0076),
+        new THREE.Vector2(0.0542, 0.0112),
+        new THREE.Vector2(0.0566, 0.0130),
+        new THREE.Vector2(0.0572, 0.0141),
+        new THREE.Vector2(0.0564, 0.0150),
+        new THREE.Vector2(0.0548, 0.0151),
+        new THREE.Vector2(0.0532, 0.0143),
+        new THREE.Vector2(0.0496, 0.0114),
+        new THREE.Vector2(0.0442, 0.0078),
+        new THREE.Vector2(0.0388, 0.0054),
+        new THREE.Vector2(0.0342, floorY + 0.0002),
+        new THREE.Vector2(0.0220, floorY),
+        new THREE.Vector2(0.0000, floorY)
+      ];
+
+      const geo = new THREE.LatheGeometry(profile, dCfg.radialSegments);
+      geo.computeVertexNormals();
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        metalness: dCfg.metalness,
+        roughness: dCfg.roughness,
+        envMapIntensity: dCfg.envMapIntensity
+      });
+
+      mat.customProgramCacheKey = () => 'candle-tarnished-brass-v6';
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uBrassBase = { value: dCfg.colorBase.clone() };
+        shader.uniforms.uBrassHighlight = { value: dCfg.colorHighlight.clone() };
+        shader.uniforms.uBrassPatina = { value: dCfg.colorPatina.clone() };
+        shader.uniforms.uBaseRough = { value: dCfg.roughness };
+        shader.uniforms.uRimGlint = { value: dCfg.rimGlintStrength };
+        shader.uniforms.uFlamePos = sharedLightUniforms.uFlamePos;
+        shader.uniforms.uLightColor = sharedLightUniforms.uLightColor;
+        shader.uniforms.uFlameEnergy = sharedLightUniforms.uFlameEnergy;
+        shader.uniforms.uFlickerGain = sharedLightUniforms.uFlickerGain;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vLocalPos;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vLocalPos = transformed;
+            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vLocalPos;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            uniform vec3 uBrassBase;
+            uniform vec3 uBrassHighlight;
+            uniform vec3 uBrassPatina;
+            uniform float uBaseRough;
+            uniform float uRimGlint;
+            uniform vec3 uFlamePos;
+            uniform vec3 uLightColor;
+            uniform float uFlameEnergy;
+            uniform float uFlickerGain;
+
+            ${NOISE_GLSL}`
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float r = length(vLocalPos.xz);
+            float ang = atan(vLocalPos.z, vLocalPos.x);
+
+            float latheRings = vnoise2D(vec2(r * 540.0, ang * 2.0));
+            float fineSpin   = vnoise2D(vec2(r * 1400.0, ang * 5.0));
+            float scratchA   = ridgedFbm2D(vec2(vLocalPos.x * 170.0 + vLocalPos.z * 42.0, vLocalPos.z * 28.0));
+            float scratchB   = ridgedFbm2D(vec2(vLocalPos.z * 150.0 - vLocalPos.x * 55.0, vLocalPos.x * 24.0));
+            float scratches  = smoothstep(0.76, 0.95, max(scratchA, scratchB));
+            float tarnishFbm = fbm2D(vLocalPos.xz * 44.0 + vec2(4.2, -1.7));
+
+            float innerCrevice = exp(-pow((r - 0.0385) / 0.0050, 2.0)) * smoothstep(0.0085, 0.0046, vLocalPos.y);
+            float underBelly   = smoothstep(0.0122, 0.0020, vLocalPos.y) * smoothstep(0.034, 0.054, r);
+            float outerSide    = smoothstep(0.044, 0.0565, r) * smoothstep(0.0138, 0.0075, vLocalPos.y);
+            float rimCrestOnly = smoothstep(0.0135, 0.0151, vLocalPos.y) * smoothstep(0.051, 0.0565, r);
+            float innerSlope   = smoothstep(0.035, 0.052, r) * smoothstep(0.0052, 0.0132, vLocalPos.y) * smoothstep(-0.05, 0.45, vWorldNormal.y);
+
+            float crevicePatina = clamp(innerCrevice * 0.88 + underBelly * 0.82 + outerSide * 0.45 - rimCrestOnly * 0.9, 0.0, 1.0);
+
+            vec3 brassF0 = mix(uBrassBase * 0.72, uBrassBase * 1.06, smoothstep(0.24, 0.78, tarnishFbm));
+            brassF0 = mix(brassF0, uBrassHighlight, rimCrestOnly * 0.65);
+            brassF0 = mix(brassF0, uBrassPatina, crevicePatina * 0.86);
+            brassF0 *= mix(0.88, 1.10, latheRings * 0.65 + fineSpin * 0.35);
+            brassF0 = mix(brassF0, uBrassHighlight, scratches * 0.25);
+
+            diffuseColor.rgb *= brassF0;
+
+            float brassRough = uBaseRough + (0.5 - tarnishFbm) * 0.14 + crevicePatina * 0.28 - rimCrestOnly * 0.16;
+            brassRough -= scratches * 0.06;
+            brassRough = clamp(brassRough, 0.20, 0.66);
+
+            vec3 radDir = normalize(vec3(vLocalPos.x, 0.0, vLocalPos.z) + vec3(1e-5, 0.0, 0.0));
+            vec3 tanDir = normalize(vec3(-radDir.z, 0.0, radDir.x));
+            float ringGrad = (vnoise2D(vec2((r + 0.0005) * 540.0, ang * 2.0)) - latheRings) * 0.11;
+            float scratchGrad = (scratches - 0.15) * 0.06;
+            vec3 brassWorldN = normalize(vWorldNormal + radDir * ringGrad + tanDir * scratchGrad);
+            `
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = brassRough;`
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            normal = normalize((viewMatrix * vec4(brassWorldN, 0.0)).xyz);`
+          )
+          .replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            reflectedLight.directSpecular *= mix(0.32, 0.72, rimCrestOnly);
+            reflectedLight.indirectSpecular *= mix(0.45, 1.0, rimCrestOnly + innerSlope * 0.65)
+              * (1.0 - crevicePatina * 0.75) * uFlickerGain;
+
+            vec3 bN = normalize(brassWorldN);
+            vec3 bV = normalize(cameraPosition - vWorldPos);
+            vec3 toFlameB = uFlamePos - vWorldPos;
+            float dFlameB = length(toFlameB);
+            vec3 bL = toFlameB / max(dFlameB, 0.0001);
+            vec3 bH = normalize(bL + bV);
+
+            float specSharp = pow(max(dot(bN, bH), 0.0), 64.0);
+            float specRim   = pow(max(dot(bN, bH), 0.0), 18.0);
+            float rimFres   = pow(1.0 - max(dot(bN, bV), 0.0), 2.8);
+
+            float thinRimLine = rimCrestOnly * (0.24 + 0.85 * specRim + 1.45 * specSharp + 0.55 * rimFres);
+            float innerFloorGlint = innerSlope * specRim * 0.48 * (1.0 - crevicePatina);
+
+            vec3 brassGlintColor = mix(uBrassBase, uBrassHighlight, 0.7) * uLightColor * vec3(1.15, 0.88, 0.42);
+            vec3 thinRimSpec = brassGlintColor * uRimGlint * uFlameEnergy * (thinRimLine + innerFloorGlint) * 0.50;
+
+            reflectedLight.directSpecular += thinRimSpec;
+            reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.95, 0.70, 0.30) * uFlickerGain);
+            `
+          );
+      };
+
+      const dishMesh = new THREE.Mesh(geo, mat);
+      dishMesh.name = 'BrassDish';
+      dishMesh.castShadow = true;
+      dishMesh.receiveShadow = true;
+      return dishMesh;
+    }
+
+    function createWaxPuddleMesh(puddleMaterial) {
+      const cCfg = CONFIG.candle;
+      const pCfg = cCfg.puddle;
+      const floorY = cCfg.dishFloorY;
+
+      const radialSegs = IS_MOBILE ? 80 : 128;
+      const ringSegs = 20;
+      const rowStride = radialSegs + 1;
+      const vertCount = (ringSegs + 1) * rowStride;
+
+      const positions = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+      const waxThickness = new Float32Array(vertCount);
+      const dripMask = new Float32Array(vertCount);
+      const poolMask = new Float32Array(vertCount);
+
+      for (let ir = 0; ir <= ringSegs; ir++) {
+        const s = ir / ringSegs;
+
+        for (let iu = 0; iu <= radialSegs; iu++) {
+          const u = iu / radialSegs;
+          const theta = u * Math.PI * 2.0;
+
+          const lobe =
+            Math.sin(theta * 2.0 + 0.8) * 0.0018 +
+            Math.cos(theta * 3.0 - 1.2) * 0.0013;
+          const outerR = Math.min(pCfg.maxRadius, Math.max(pCfg.minRadius, 0.0278 + lobe));
+          const innerR = cCfg.radius * 0.85;
+
+          const r = innerR + (outerR - innerR) * s;
+
+          const meniscus = Math.exp(-Math.pow(s / 0.26, 2.0)) * pCfg.meniscusHeight;
+          const bodyThickness = 0.0013 * (1.0 - s * 0.35);
+          const edgeBead = smootherstepJS(1.0, 0.72, s);
+
+          const h = (meniscus + bodyThickness) * edgeBead;
+          const y = floorY + h;
+
+          const idx = ir * rowStride + iu;
+          positions[idx * 3]     = r * Math.cos(theta);
+          positions[idx * 3 + 1] = y;
+          positions[idx * 3 + 2] = r * Math.sin(theta);
+
+          uvs[idx * 2]     = u;
+          uvs[idx * 2 + 1] = s;
+
+          waxThickness[idx] = 0.32 + 0.40 * s;
+          dripMask[idx] = 0.35;
+          poolMask[idx] = 0.25;
+        }
+      }
+
+      const indices = [];
+      for (let ir = 0; ir < ringSegs; ir++) {
+        for (let iu = 0; iu < radialSegs; iu++) {
+          const i00 = ir * rowStride + iu;
+          const i01 = i00 + 1;
+          const i10 = (ir + 1) * rowStride + iu;
+          const i11 = i10 + 1;
+
+          indices.push(i00, i01, i10);
+          indices.push(i10, i01, i11);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setAttribute('aWaxThickness', new THREE.BufferAttribute(waxThickness, 1));
+      geo.setAttribute('aDripMask', new THREE.BufferAttribute(dripMask, 1));
+      geo.setAttribute('aPoolMask', new THREE.BufferAttribute(poolMask, 1));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      const puddleMesh = new THREE.Mesh(geo, puddleMaterial);
+      puddleMesh.name = 'WaxPuddle';
+      puddleMesh.castShadow = true;
+      puddleMesh.receiveShadow = true;
+      return puddleMesh;
+    }
+
+    function buildCandle(scene, sharedLightUniforms) {
+      const candleGroup = new THREE.Group();
+      candleGroup.name = 'CandleAssembly';
+
+      const burnUniforms = {
+        uBurn: { value: CONFIG.candle.burn },
+        uBurnDrop: { value: CONFIG.candle.burn * CONFIG.candle.maxBurnDrop }
+      };
+
+      const dishMesh = createBrassDishMesh(sharedLightUniforms);
+      candleGroup.add(dishMesh);
+
+      const { geometry: bodyGeo, poolCenterLocalY } = createCandleBodyGeometry();
+      const waxMat = createWaxMaterial(sharedLightUniforms, burnUniforms, false);
+      const bodyMesh = new THREE.Mesh(bodyGeo, waxMat);
+      bodyMesh.name = 'CandleBody';
+      bodyMesh.position.set(0.0, CONFIG.candle.baseEmbedY, 0.0);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      candleGroup.add(bodyMesh);
+
+      const puddleMat = createWaxMaterial(sharedLightUniforms, burnUniforms, true);
+      const puddleMesh = createWaxPuddleMesh(puddleMat);
+      candleGroup.add(puddleMesh);
+
+      const wickUniforms = {
+        uWickChar: { value: 0.0 },
+        uEmberIntensity: { value: 1.0 },
+        uTime: { value: 0.0 }
+      };
+
+      const poolCenterWorldY = CONFIG.candle.baseEmbedY + poolCenterLocalY;
+      const { wickMesh, baseTipWorldPos } = createWickMesh(poolCenterWorldY, sharedLightUniforms, wickUniforms);
+      candleGroup.add(wickMesh);
+
+      scene.add(candleGroup);
+
+      const state = {
+        lit: true,
+        burn: CONFIG.candle.burn,
+        burnElapsed: 0.0,
+        wickChar: 0.0,
+        emberIntensity: 1.0
+      };
+
+      const tipWorldPos = baseTipWorldPos.clone();
+
+      function syncBurnGeometry() {
+        const clampedBurn = THREE.MathUtils.clamp(state.burn, 0.0, 1.0);
+        const drop = clampedBurn * CONFIG.candle.maxBurnDrop;
+        burnUniforms.uBurn.value = clampedBurn;
+        burnUniforms.uBurnDrop.value = drop;
+        wickMesh.position.y = -drop;
+        tipWorldPos.copy(baseTipWorldPos);
+        tipWorldPos.y -= drop;
+      }
+
+      syncBurnGeometry();
+
+      function getWickTipWorldPos(out = new THREE.Vector3()) {
+        return out.copy(tipWorldPos);
+      }
+
+      function setBurn(val) {
+        state.burn = THREE.MathUtils.clamp(Number(val) || 0.0, 0.0, 1.0);
+        CONFIG.candle.burn = state.burn;
+        syncBurnGeometry();
+      }
+
+      function update(time, dt, flameState) {
+        wickUniforms.uTime.value = time;
+
+        if (state.burn !== CONFIG.candle.burn) {
+          state.burn = THREE.MathUtils.clamp(CONFIG.candle.burn, 0.0, 1.0);
+        }
+        syncBurnGeometry();
+
+        if (state.lit) {
+          state.burnElapsed += dt;
+          const delay = CONFIG.candle.wick.charDelaySec;
+          const dur = CONFIG.candle.wick.charDurationSec;
+          const tChar = Math.max(0.0, (state.burnElapsed - delay) / dur);
+          const targetChar = smoothstepJS(0.0, 1.0, Math.min(tChar, 1.0));
+          state.wickChar = Math.max(state.wickChar, targetChar);
+          state.emberIntensity = THREE.MathUtils.clamp(flameState.emberGain, 0.45, 1.55);
+        } else {
+          state.emberIntensity = Math.max(0.0, state.emberIntensity - dt * 0.28);
+        }
+
+        wickUniforms.uWickChar.value = state.wickChar;
+        wickUniforms.uEmberIntensity.value = state.emberIntensity;
+      }
+
+      function setLit(isLit) {
+        state.lit = Boolean(isLit);
+        if (state.lit) {
+          const dur = CONFIG.candle.wick.charDurationSec;
+          state.burnElapsed = CONFIG.candle.wick.charDelaySec + state.wickChar * dur;
+        }
+      }
+
+      function resetFreshWick() {
+        state.burnElapsed = 0.0;
+        state.wickChar = 0.0;
+        wickUniforms.uWickChar.value = 0.0;
+      }
+
+      return {
+        candleGroup,
+        dishMesh,
+        bodyMesh,
+        puddleMesh,
+        wickMesh,
+        tipWorldPos,
+        getWickTipWorldPos,
+        setBurn,
+        state,
+        burnUniforms,
+        wickUniforms,
+        update,
+        setLit,
+        resetFreshWick
+      };
+    }
+
+    // ===== FLAME =====
+
+    function createTeardropGeometry(height, maxRadius, radialSegs, heightSegs, cupBaseRadius = 0.0) {
+      const rowStride = radialSegs + 1;
+      const vertCount = (heightSegs + 1) * rowStride;
+
+      const positions = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+
+      for (let iv = 0; iv <= heightSegs; iv++) {
+        const yNorm = iv / heightSegs;
+        const sinTerm = Math.max(0.0, Math.sin(Math.PI * Math.pow(yNorm, 0.7)));
+        const baseProfile = Math.pow(sinTerm, 0.8);
+        const tipTaper = 1.0 - 0.36 * smoothstepJS(0.36, 1.0, yNorm);
+        // Smooth rounded cup floor at y=0 so the blue base wraps cleanly around the 0.5 mm wick tip
+        const cupFloor = cupBaseRadius * Math.pow(1.0 - smoothstepJS(0.0, 0.18, yNorm), 1.4);
+        const poleFloor = (iv === heightSegs) ? 0.00004 : Math.max(0.00004, cupFloor);
+        const r = Math.max(poleFloor, maxRadius * baseProfile * tipTaper + cupFloor * 0.45);
+        const y = yNorm * height;
+
+        for (let iu = 0; iu <= radialSegs; iu++) {
+          const uNorm = iu / radialSegs;
+          const theta = uNorm * Math.PI * 2.0;
+
+          const idx = iv * rowStride + iu;
+          positions[idx * 3]     = r * Math.cos(theta);
+          positions[idx * 3 + 1] = y;
+          positions[idx * 3 + 2] = r * Math.sin(theta);
+
+          uvs[idx * 2]     = uNorm;
+          uvs[idx * 2 + 1] = yNorm;
+        }
+      }
+
+      const indices = [];
+      for (let iv = 0; iv < heightSegs; iv++) {
+        for (let iu = 0; iu < radialSegs; iu++) {
+          const i00 = iv * rowStride + iu;
+          const i01 = i00 + 1;
+          const i10 = (iv + 1) * rowStride + iu;
+          const i11 = i10 + 1;
+
+          indices.push(i00, i10, i01);
+          indices.push(i10, i11, i01);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      const normAttr = geo.attributes.normal;
+      const nA = new THREE.Vector3();
+      const nB = new THREE.Vector3();
+      for (let iv = 0; iv <= heightSegs; iv++) {
+        const iStart = iv * rowStride;
+        const iEnd = iStart + radialSegs;
+        nA.fromBufferAttribute(normAttr, iStart);
+        nB.fromBufferAttribute(normAttr, iEnd);
+        nA.add(nB).normalize();
+        normAttr.setXYZ(iStart, nA.x, nA.y, nA.z);
+        normAttr.setXYZ(iEnd, nA.x, nA.y, nA.z);
+      }
+      normAttr.needsUpdate = true;
+
+      return geo;
+    }
+
+    function createFlameLayerMaterial(layerIndex, layerCfg, sharedFlameUniforms) {
+      const vertexShader = /* glsl */ `
+        uniform float uTime;
+        uniform float uFlicker;
+        uniform float uFlameHeightScale;
+        uniform float uFlameWidthScale;
+        uniform vec2 uWind;
+        uniform vec2 uInternalWind;
+        uniform float uHeight;
+        uniform float uBlowOut;
+        uniform float uLayerHeight;
+        uniform float uLayerIndex;
+
+        varying vec2 vUv;
+        varying float vY;
+        varying vec3 vLocalPos;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+
+        ${NOISE_GLSL}
+
+        vec2 computeFlameOffset(float y, vec2 totalWind, float flickerDrive, float blow) {
+          float y2 = y * y;
+          float t = uTime;
+
+          float nX = snoise3D(vec3(y * 1.45 + uLayerIndex * 0.17, t * 2.15, 0.35));
+          float nZ = snoise3D(vec3(y * 1.45 + 7.2, t * 1.95, 3.85 + uLayerIndex * 0.13));
+
+          float flutterX = snoise3D(vec3(y * 3.1, t * 5.8, 11.4)) * 0.30;
+          float flutterZ = snoise3D(vec3(y * 3.1, t * 5.4, 19.7)) * 0.30;
+
+          float swayScale = 0.0019 * (0.72 + 0.55 * flickerDrive) * (1.0 + blow * 1.8);
+          vec2 sway = vec2(nX + flutterX, nZ + flutterZ) * swayScale * y2;
+
+          float layerWindGain = mix(1.12, 0.88, uLayerIndex * 0.5);
+          vec2 windLean = totalWind * (0.0145 * layerWindGain) * pow(y, 1.55);
+
+          return sway + windLean;
+        }
+
+        void main() {
+          vUv = uv;
+          float y = uv.y;
+          vY = y;
+
+          vec2 totalWind = uWind + uInternalWind;
+          float windMag = length(totalWind);
+          float blow = clamp(uBlowOut, 0.0, 1.0);
+
+          float heightScale = uHeight * uFlameHeightScale;
+          heightScale *= (1.0 - min(windMag, 1.5) * 0.10) * (1.0 - blow * 0.72);
+          heightScale = max(heightScale, 0.06);
+
+          float radialScale = uFlameWidthScale * (1.0 - blow * 0.55);
+
+          vec3 pos = position;
+          pos.x *= radialScale;
+          pos.z *= radialScale;
+          pos.y *= heightScale;
+
+          float twistAngle = y * (0.34 * sin(uTime * 1.65 + uLayerIndex * 0.7) + totalWind.x * 0.45);
+          float ct = cos(twistAngle);
+          float st = sin(twistAngle);
+          pos.xz = vec2(pos.x * ct - pos.z * st, pos.x * st + pos.z * ct);
+
+          vec2 offsetC = computeFlameOffset(y, totalWind, uFlicker, blow);
+          vec2 offsetUp = computeFlameOffset(min(y + 0.03, 1.0), totalWind, uFlicker, blow);
+          vec2 dOffsetDy = (offsetUp - offsetC) / max(0.03 * uLayerHeight * heightScale, 0.0002);
+
+          pos.x += offsetC.x;
+          pos.z += offsetC.y;
+
+          float tipNoise = snoise3D(vec3(pos.x * 160.0, y * 4.2 - uTime * 4.6, pos.z * 160.0 + uLayerIndex * 2.3));
+          float tipMask = smoothstep(0.45, 0.96, y) * (1.0 - y * 0.45);
+          pos.xz += normal.xz * tipNoise * 0.00050 * tipMask * (1.0 - uLayerIndex * 0.25);
+
+          vec3 nObj = normal;
+          nObj.xz = vec2(nObj.x * ct - nObj.z * st, nObj.x * st + nObj.z * ct);
+          nObj = normalize(vec3(nObj.x, nObj.y - (nObj.x * dOffsetDy.x + nObj.z * dOffsetDy.y) * 0.45, nObj.z));
+
+          vLocalPos = pos;
+
+          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+          vViewNormal = normalize(normalMatrix * nObj);
+          vViewDir = normalize(-mvPosition.xyz);
+
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `;
+
+      const fragmentShader = /* glsl */ `
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform float uFlicker;
+        uniform float uBlowOut;
+        uniform float uLayerIndex;
+        uniform float uHdrScale;
+        uniform float uFresnelPower;
+        uniform float uNoiseSpeed;
+        uniform float uNoiseScale;
+
+        varying vec2 vUv;
+        varying float vY;
+        varying vec3 vLocalPos;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+
+        ${NOISE_GLSL}
+
+        vec3 blackbodyFlame(float t) {
+          t = clamp(t, 0.0, 1.0);
+          vec3 cDeepRed   = vec3(0.52, 0.04, 0.004);
+          vec3 cOrange    = vec3(1.00, 0.32, 0.025);
+          vec3 cAmberYel  = vec3(1.00, 0.72, 0.16);
+          vec3 cWhiteYel  = vec3(1.00, 0.97, 0.84);
+
+          vec3 col = mix(cDeepRed, cOrange, smoothstep(0.00, 0.32, t));
+          col = mix(col, cAmberYel, smoothstep(0.28, 0.68, t));
+          col = mix(col, cWhiteYel, smoothstep(0.62, 1.00, t));
+          return col;
+        }
+
+        void main() {
+          float y = clamp(vY, 0.0, 1.0);
+          float blow = clamp(uBlowOut, 0.0, 1.0);
+          if (blow >= 0.995) discard;
+
+          vec3 N = normalize(vViewNormal);
+          vec3 V = normalize(vViewDir);
+          float ndotv = abs(dot(N, V));
+          float fresnelSoft = pow(clamp(ndotv, 0.0, 1.0), uFresnelPower);
+
+          vec3 noiseCoord = vec3(
+            vLocalPos.x * 230.0 * uNoiseScale,
+            y * 3.6 * uNoiseScale - uTime * uNoiseSpeed,
+            vLocalPos.z * 230.0 * uNoiseScale + uLayerIndex * 4.7
+          );
+          float fbmVal = fbm3D(noiseCoord);
+          float fineTongue = 0.5 + 0.5 * snoise3D(noiseCoord * 1.9 + vec3(0.0, -uTime * 2.2, 1.7));
+
+          float turbulenceMask = smoothstep(0.26, 0.88, y);
+          float edgeMask = 1.0 - smoothstep(0.18, 0.85, ndotv);
+          float flameTurb = mix(0.0, (fbmVal - 0.45) * 0.52 + (fineTongue - 0.5) * 0.24, turbulenceMask * (0.45 + 0.55 * edgeMask));
+
+          // Keep blue base at ~60% alpha at y=0 and ramp smoothly over the first 8% of height only
+          float baseRamp = mix(0.60, 1.0, smoothstep(0.0, 0.08, y));
+          float tipCutoff = clamp(0.96 + flameTurb * 0.16, 0.72, 1.0);
+          float tipFade = smoothstep(tipCutoff, 0.62, y);
+          float verticalEnv = baseRamp * tipFade;
+
+          // Start dark inner vapor zone strictly ABOVE the blue base (above y = 0.08)
+          float cavityY = smoothstep(0.08, 0.16, y) * smoothstep(0.36, 0.19, y);
+          float cavityCore = pow(ndotv, 1.35);
+          float darkInnerZone = cavityY * cavityCore;
+          float cavitySuppression = mix(0.72, 0.48, uLayerIndex * 0.5);
+
+          // Blue base wraps the wick tip at 60% alpha at y=0, rising to 100% by y=0.08 then fading cleanly
+          float blueBandY = baseRamp * smoothstep(0.24, 0.09, y);
+          float blueCupProfile = mix(0.68, 1.0, smoothstep(0.08, 0.70, ndotv)) * (1.0 - 0.36 * pow(ndotv, 2.2));
+          float blueStrength = blueBandY * blueCupProfile * (1.0 - smoothstep(0.5, 1.5, uLayerIndex));
+          vec3 blueColor = mix(vec3(0.14, 0.28, 1.0), vec3(0.24, 0.58, 1.0), smoothstep(0.0, 0.18, y));
+
+          float sootZone = smoothstep(0.08, 0.24, y);
+
+          float tempBase = 0.0;
+          float layerAlpha = 0.0;
+
+          if (uLayerIndex < 0.5) {
+            tempBase = 0.14 + 0.34 * ndotv + 0.16 * (1.0 - y * 0.65) + flameTurb * 0.35;
+            layerAlpha = fresnelSoft * verticalEnv * sootZone * (1.0 - darkInnerZone * 0.62);
+            layerAlpha *= (0.76 + 0.38 * fbmVal * turbulenceMask);
+          } else if (uLayerIndex < 1.5) {
+            tempBase = 0.44 + 0.36 * pow(ndotv, 0.85) + 0.10 * sin(y * 3.14159) + flameTurb * 0.24;
+            layerAlpha = fresnelSoft * verticalEnv * smoothstep(0.10, 0.26, y) * (1.0 - darkInnerZone * cavitySuppression);
+            layerAlpha *= (0.84 + 0.24 * fbmVal * turbulenceMask);
+          } else {
+            tempBase = 0.78 + 0.24 * ndotv + 0.06 * (1.0 - y * 0.5) + flameTurb * 0.12;
+            float coreVertical = smoothstep(0.06, 0.22, y) * smoothstep(0.95, 0.56, y);
+            layerAlpha = fresnelSoft * coreVertical * (1.0 - darkInnerZone * 0.32);
+          }
+
+          vec3 sootColor = blackbodyFlame(tempBase);
+          float blowFade = smoothstep(1.0, 0.08, blow);
+          float blowSputter = mix(1.0, smoothstep(0.25, 0.85, fbmVal), blow * 0.75);
+
+          vec3 hdrEmission = sootColor * layerAlpha * uHdrScale;
+          float blueEdgeWrap = mix(0.60, 1.0, fresnelSoft);
+          hdrEmission += blueColor * blueStrength * blueEdgeWrap * (0.95 + 0.35 * (1.0 - uLayerIndex)) * 0.88;
+
+          float tipFringe = smoothstep(0.62, 0.90, y) * (1.0 - smoothstep(0.90, 1.0, y)) * (1.0 - step(0.5, uLayerIndex));
+          hdrEmission += vec3(0.95, 0.20, 0.015) * tipFringe * fresnelSoft * fbmVal * 0.42;
+
+          hdrEmission *= uIntensity * uFlicker * blowFade * blowSputter;
+
+          gl_FragColor = vec4(max(hdrEmission, vec3(0.0)), 1.0);
+        }
+      `;
+
+      return new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: sharedFlameUniforms.uTime,
+          uIntensity: sharedFlameUniforms.uIntensity,
+          uFlicker: sharedFlameUniforms.uFlicker,
+          uFlameHeightScale: sharedFlameUniforms.uFlameHeightScale,
+          uFlameWidthScale: sharedFlameUniforms.uFlameWidthScale,
+          uWind: sharedFlameUniforms.uWind,
+          uInternalWind: sharedFlameUniforms.uInternalWind,
+          uHeight: sharedFlameUniforms.uHeight,
+          uBlowOut: sharedFlameUniforms.uBlowOut,
+          uLayerHeight: { value: layerCfg.height },
+          uLayerIndex: { value: layerIndex },
+          uHdrScale: { value: layerCfg.hdrScale },
+          uFresnelPower: { value: layerCfg.fresnelPower },
+          uNoiseSpeed: { value: layerCfg.noiseSpeed },
+          uNoiseScale: { value: layerCfg.noiseScale }
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false
+      });
+    }
+
+    function createFlameHaloMaterial(haloMode, baseIntensity, sharedFlameUniforms) {
+      const vertexShader = /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `;
+
+      const fragmentShader = /* glsl */ `
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform float uHaloGain;
+        uniform float uBlowOut;
+        uniform float uHaloIntensity;
+        uniform float uHaloMode;
+
+        varying vec2 vUv;
+
+        ${NOISE_GLSL}
+
+        void main() {
+          float blow = clamp(uBlowOut, 0.0, 1.0);
+          if (blow >= 0.995) discard;
+
+          float dist = length(vUv - 0.5);
+          float alpha = pow(1.0 - smoothstep(0.0, 0.5, dist), 2.0);
+          if (alpha <= 0.0001) discard;
+
+          vec2 p = (vUv - 0.5) * 2.0;
+          float n = 0.5 + 0.5 * snoise3D(vec3(p * 1.8, uTime * 0.75 + uHaloMode * 5.3));
+          float shimmer = mix(0.95, 1.05, n);
+
+          float falloff = 0.0;
+          vec3 haloCol = vec3(1.0);
+
+          if (uHaloMode < 1.5) {
+            falloff = exp(-dist * dist * 34.0) * alpha;
+            haloCol = mix(vec3(0.96, 0.34, 0.05), vec3(1.0, 0.74, 0.30), exp(-dist * dist * 24.0));
+          } else {
+            falloff = exp(-dist * dist * 18.0) * alpha;
+            haloCol = mix(vec3(0.76, 0.25, 0.04), vec3(1.0, 0.48, 0.12), exp(-dist * dist * 14.0));
+          }
+
+          float blowFade = smoothstep(1.0, 0.05, blow);
+          vec3 finalGlow = haloCol * falloff * uHaloIntensity * shimmer * uIntensity * uHaloGain * blowFade;
+          finalGlow = min(finalGlow, vec3(0.65));
+
+          gl_FragColor = vec4(max(finalGlow, vec3(0.0)), alpha);
+        }
+      `;
+
+      return new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: sharedFlameUniforms.uTime,
+          uIntensity: sharedFlameUniforms.uIntensity,
+          uHaloGain: sharedFlameUniforms.uHaloGain,
+          uBlowOut: sharedFlameUniforms.uBlowOut,
+          uHaloIntensity: { value: baseIntensity },
+          uHaloMode: { value: haloMode }
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        toneMapped: false
+      });
+    }
+
+    // Subtle dim orange ember aura centered right at the wick tip inside the unified FlameAssembly group
+    function createWickEmberGlowMesh(sharedFlameUniforms) {
+      const geo = new THREE.PlaneGeometry(0.0036, 0.0036, 1, 1);
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uEmberIntensity;
+          varying vec2 vUv;
+          void main() {
+            float d = length(vUv - 0.5);
+            float alpha = pow(1.0 - smoothstep(0.0, 0.5, d), 2.0);
+            if (alpha <= 0.001 || uEmberIntensity <= 0.005) discard;
+            float core = exp(-d * d * 24.0) * alpha;
+            vec3 col = mix(vec3(0.75, 0.14, 0.01), vec3(1.0, 0.36, 0.04), exp(-d * d * 18.0));
+            vec3 finalEmber = min(col * core * uEmberIntensity * 0.28, vec3(0.32));
+            gl_FragColor = vec4(max(finalEmber, vec3(0.0)), alpha);
+          }
+        `,
+        uniforms: {
+          uEmberIntensity: sharedFlameUniforms.uEmberIntensity
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        toneMapped: false
+      });
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = 'WickEmberGlow';
+      mesh.renderOrder = 15;
+      mesh.frustumCulled = false;
+      return mesh;
+    }
+
+    function buildFlame(scene, initialWickTipWorldPos) {
+      const fCfg = CONFIG.flame;
+      const flameGroup = new THREE.Group();
+      flameGroup.name = 'FlameAssembly';
+
+      // Origin of the unified group is wick tip minus 1.5 mm so the blue flame base wraps the wick tip
+      const flameAnchor = new THREE.Vector3();
+      function syncAnchor(wickTipWorldPos) {
+        flameAnchor.set(
+          wickTipWorldPos.x,
+          wickTipWorldPos.y + fCfg.baseOffsetAboveWick,
+          wickTipWorldPos.z
+        );
+        flameGroup.position.copy(flameAnchor);
+      }
+      syncAnchor(initialWickTipWorldPos);
+
+      const uniforms = {
+        uIntensity: { value: fCfg.uIntensity },
+        uFlicker: { value: fCfg.uFlicker },
+        uFlameHeightScale: { value: 1.0 },
+        uFlameWidthScale: { value: 1.0 },
+        uHaloGain: { value: 1.0 },
+        uEmberIntensity: { value: 1.0 },
+        uWind: { value: fCfg.uWind.clone() },
+        uInternalWind: { value: new THREE.Vector2(0.0, 0.0) },
+        uHeight: { value: fCfg.uHeight },
+        uBlowOut: { value: fCfg.uBlowOut },
+        uTime: { value: 0.0 }
+      };
+
+      const layerSpecs = [
+        { name: 'FlameOuter', idx: 0.0, cfg: fCfg.layers.outer, renderOrder: 12 },
+        { name: 'FlameMid',   idx: 1.0, cfg: fCfg.layers.mid,   renderOrder: 13 },
+        { name: 'FlameCore',  idx: 2.0, cfg: fCfg.layers.core,  renderOrder: 14 }
+      ];
+
+      const layers = layerSpecs.map((spec) => {
+        const geo = createTeardropGeometry(
+          spec.cfg.height,
+          spec.cfg.maxRadius,
+          fCfg.radialSegments,
+          fCfg.heightSegments,
+          spec.cfg.cupBaseRadius
+        );
+        const mat = createFlameLayerMaterial(spec.idx, spec.cfg, uniforms);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.name = spec.name;
+        mesh.position.set(0.0, spec.cfg.yOffset, 0.0);
+        mesh.renderOrder = spec.renderOrder;
+        mesh.frustumCulled = false;
+        flameGroup.add(mesh);
+        return mesh;
+      });
+
+      // Halos live inside the same FlameAssembly group anchored at wick tip - 1.5 mm
+      const hCfg = fCfg.halos;
+      const haloSpecs = [
+        { name: 'FlameHaloWide',  mode: 2.0, size: hCfg.outerSize, intensity: hCfg.outerIntensity, yCenter: 0.017, backExtra: 0.006, renderOrder: 8 },
+        { name: 'FlameHaloInner', mode: 1.0, size: hCfg.innerSize, intensity: hCfg.innerIntensity, yCenter: 0.016, backExtra: 0.002, renderOrder: 9 }
+      ];
+
+      const halos = haloSpecs.map((spec) => {
+        const geo = new THREE.PlaneGeometry(spec.size, spec.size, 1, 1);
+        const mat = createFlameHaloMaterial(spec.mode, spec.intensity, uniforms);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.name = spec.name;
+        mesh.renderOrder = spec.renderOrder;
+        mesh.frustumCulled = false;
+        flameGroup.add(mesh);
+        return { mesh, spec };
+      });
+
+      // Subtle ember glow positioned right at the wick tip (local y = +1.5 mm inside FlameAssembly)
+      const emberGlow = createWickEmberGlowMesh(uniforms);
+      emberGlow.position.set(0.0, -fCfg.baseOffsetAboveWick, 0.0);
+      flameGroup.add(emberGlow);
+
+      scene.add(flameGroup);
+
+      window.flame = {
+        uIntensity: uniforms.uIntensity,
+        uFlicker: uniforms.uFlicker,
+        uWind: uniforms.uWind,
+        uHeight: uniforms.uHeight,
+        uBlowOut: uniforms.uBlowOut,
+        uTime: uniforms.uTime,
+        uniforms,
+        group: flameGroup,
+        layers,
+        halos: halos.map((h) => h.mesh),
+        emberGlow,
+        anchor: flameAnchor,
+        config: CONFIG.flame
+      };
+
+      const toCam = new THREE.Vector3();
+      const haloLocalPos = new THREE.Vector3();
+      const totalWindOut = new THREE.Vector2();
+
+      function update(time, _dt, camera, flameState, emberIntensity) {
+        uniforms.uTime.value = time;
+        uniforms.uFlicker.value = flameState.flameBright;
+        uniforms.uFlameHeightScale.value = flameState.flameScaleH;
+        uniforms.uFlameWidthScale.value = flameState.flameScaleW;
+        uniforms.uHaloGain.value = flameState.haloGain;
+        uniforms.uEmberIntensity.value = emberIntensity;
+        uniforms.uInternalWind.value.copy(flameState.gustWind);
+
+        const yaw = Math.atan2(
+          camera.position.x - flameAnchor.x,
+          camera.position.z - flameAnchor.z
+        );
+        for (let i = 0; i < layers.length; i++) {
+          layers[i].rotation.y = yaw;
+        }
+
+        toCam.subVectors(camera.position, flameAnchor).normalize();
+        totalWindOut.set(
+          uniforms.uWind.value.x + flameState.gustWind.x,
+          uniforms.uWind.value.y + flameState.gustWind.y
+        );
+        const windShiftX = totalWindOut.x * 0.0065;
+        const windShiftZ = totalWindOut.y * 0.0065;
+
+        const haloScale = flameState.haloGain;
+        const elevScale = Math.max(0.18, 1.0 - Math.abs(toCam.y) * 0.85);
+
+        // Update halos in local space inside FlameAssembly
+        for (let i = 0; i < halos.length; i++) {
+          const { mesh, spec } = halos[i];
+          const backDist = (hCfg.backOffset + spec.backExtra) * elevScale;
+          haloLocalPos.set(
+            windShiftX + flameState.jitter.x * 0.75,
+            spec.yCenter * uniforms.uHeight.value * flameState.flameScaleH + flameState.jitter.y * 0.65,
+            windShiftZ + flameState.jitter.z * 0.75
+          );
+          haloLocalPos.addScaledVector(toCam, -backDist);
+          mesh.position.copy(haloLocalPos);
+          mesh.quaternion.copy(camera.quaternion);
+          mesh.scale.setScalar(haloScale);
+        }
+
+        // Keep ember glow locked to the wick tip inside FlameAssembly
+        emberGlow.position.set(0.0, -fCfg.baseOffsetAboveWick, 0.0);
+        emberGlow.quaternion.copy(camera.quaternion);
+
+        return totalWindOut;
+      }
+
+      return {
+        flameGroup,
+        flameAnchor,
+        layers,
+        halos,
+        emberGlow,
+        uniforms,
+        syncAnchor,
+        update
+      };
+    }
+
+    // ===== LIGHTING =====
+
+    function buildWarmDarkPMREM(renderer) {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      pmremGenerator.compileEquirectangularShader();
+
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x040302);
+
+      const roomGeo = new THREE.SphereGeometry(6.0, 24, 16);
+      const roomMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.06, 0.035, 0.015),
+        side: THREE.BackSide
+      });
+      envScene.add(new THREE.Mesh(roomGeo, roomMat));
+
+      const overheadGeo = new THREE.SphereGeometry(0.65, 16, 12);
+      const overheadMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(2.4, 1.15, 0.32)
+      });
+      const overhead = new THREE.Mesh(overheadGeo, overheadMat);
+      overhead.position.set(0.0, 2.6, 0.15);
+      envScene.add(overhead);
+
+      const frontGlowGeo = new THREE.SphereGeometry(0.75, 16, 12);
+      const frontGlowMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.78, 0.36, 0.10)
+      });
+      const frontGlow = new THREE.Mesh(frontGlowGeo, frontGlowMat);
+      frontGlow.position.set(0.0, 1.05, 3.0);
+      envScene.add(frontGlow);
+
+      const sideGeo = new THREE.SphereGeometry(0.65, 12, 10);
+      const sideMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.58, 0.26, 0.08)
+      });
+      const leftGlow = new THREE.Mesh(sideGeo, sideMat);
+      leftGlow.position.set(-2.9, 0.9, 1.2);
+      envScene.add(leftGlow);
+
+      const rightGlow = new THREE.Mesh(sideGeo, sideMat);
+      rightGlow.position.set(2.9, 0.9, 1.2);
+      envScene.add(rightGlow);
+
+      const envRT = pmremGenerator.fromScene(envScene, 0.04);
+
+      roomGeo.dispose();
+      roomMat.dispose();
+      overheadGeo.dispose();
+      overheadMat.dispose();
+      frontGlowGeo.dispose();
+      frontGlowMat.dispose();
+      sideGeo.dispose();
+      sideMat.dispose();
+      pmremGenerator.dispose();
+
+      return envRT;
+    }
+
+    function createDustMotes(scene, sharedLightUniforms) {
+      const aCfg = CONFIG.atmosphere;
+      const count = Math.max(1, Math.floor(CONFIG.dustCount));
+      const spawnR = Math.max(CONFIG.dustRadius, 0.25);
+
+      const positions = new Float32Array(count * 3);
+      const seeds = new Float32Array(count * 3);
+      const sizes = new Float32Array(count);
+
+      const flameRef = CONFIG.lighting.flamePosition;
+
+      for (let i = 0; i < count; i++) {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * Math.PI * 2.0;
+        const phi = Math.acos(2.0 * v - 1.0);
+        const rad = Math.cbrt(Math.random()) * spawnR * 1.05;
+
+        const x = flameRef.x + rad * Math.sin(phi) * Math.cos(theta);
+        const y = Math.max(0.035, flameRef.y + rad * Math.cos(phi) * 0.85);
+        const z = flameRef.z + rad * Math.sin(phi) * Math.sin(theta);
+
+        positions[i * 3]     = x;
+        positions[i * 3 + 1] = y;
+        positions[i * 3 + 2] = z;
+
+        seeds[i * 3]     = Math.random() * 100.0;
+        seeds[i * 3 + 1] = 0.45 + Math.random() * 0.65;
+        seeds[i * 3 + 2] = Math.random() * 6.28318;
+
+        sizes[i] = 0.95 + Math.pow(Math.random(), 2.4) * 1.45;
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+
+      const vertexShader = /* glsl */ `
+        attribute vec3 aSeed;
+        attribute float aSize;
+
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform vec3 uFlamePos;
+        uniform float uFlameEnergy;
+        uniform float uDustRadius;
+        uniform float uBrightness;
+        uniform float uDriftSpeed;
+
+        varying float vAlpha;
+        varying float vWarmth;
+
+        ${NOISE_GLSL}
+
+        void main() {
+          vec3 p = position;
+          float id = aSeed.x;
+          float speed = aSeed.y;
+          float phase = aSeed.z;
+
+          float t = uTime * uDriftSpeed * speed;
+          vec3 drift = vec3(
+            sin(t * 1.05 + phase + p.y * 2.4) * 0.028 + snoise3D(vec3(p.x * 2.5, t, id)) * 0.018,
+            cos(t * 0.78 + phase * 1.3) * 0.022 + sin(t * 0.45 + id) * 0.016,
+            sin(t * 0.92 + phase * 0.7 + p.x * 2.2) * 0.026
+          );
+
+          vec3 worldPos = p + drift;
+          worldPos.y = max(worldPos.y, 0.032);
+
+          float dFlame = length(worldPos - uFlamePos);
+          float distNorm = clamp(dFlame / max(uDustRadius, 0.05), 0.0, 1.0);
+          float radialMask = pow(1.0 - distNorm, 2.8) * exp(-distNorm * distNorm * 2.2);
+
+          float coreClear = smoothstep(0.035, 0.085, dFlame);
+          float twinkle = 0.70 + 0.30 * sin(uTime * (1.1 + speed * 0.9) + phase * 3.0);
+          float yFade = smoothstep(0.032, 0.075, worldPos.y);
+
+          vAlpha = radialMask * coreClear * twinkle * yFade * uFlameEnergy * uBrightness;
+          vWarmth = clamp(1.0 - distNorm, 0.0, 1.0);
+
+          vec4 mvPosition = modelViewMatrix * vec4(worldPos, 1.0);
+          float distCam = max(-mvPosition.z, 0.15);
+
+          float defocus = abs(distCam - 0.94);
+          float pointSz = aSize * (1.0 + defocus * 0.85) * uPixelRatio * (0.85 / distCam);
+
+          gl_PointSize = clamp(pointSz, 1.0, 4.6);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `;
+
+      const fragmentShader = /* glsl */ `
+        varying float vAlpha;
+        varying float vWarmth;
+
+        void main() {
+          if (vAlpha <= 0.004) discard;
+          float d = length(gl_PointCoord - 0.5);
+          float edge = pow(1.0 - smoothstep(0.0, 0.5, d), 2.0);
+          if (edge <= 0.001) discard;
+
+          vec3 col = mix(vec3(0.88, 0.44, 0.12), vec3(1.00, 0.76, 0.38), vWarmth);
+          vec3 finalMote = col * edge * vAlpha;
+          gl_FragColor = vec4(min(finalMote, vec3(0.30)), edge);
+        }
+      `;
+
+      const mat = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: { value: 0.0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, CONFIG.renderer.maxPixelRatio) },
+          uFlamePos: sharedLightUniforms.uFlamePos,
+          uFlameEnergy: sharedLightUniforms.uFlameEnergy,
+          uDustRadius: { value: CONFIG.dustRadius },
+          uBrightness: { value: aCfg.dustBrightness },
+          uDriftSpeed: { value: aCfg.dustDriftSpeed }
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false
+      });
+
+      const points = new THREE.Points(geo, mat);
+      points.name = 'DustMotes';
+      points.renderOrder = 11;
+      points.frustumCulled = false;
+      scene.add(points);
+
+      return {
+        points,
+        material: mat,
+        update(time) {
+          mat.uniforms.uTime.value = time;
+          mat.uniforms.uDustRadius.value = CONFIG.dustRadius;
+          geo.setDrawRange(0, Math.min(count, Math.max(0, Math.floor(CONFIG.dustCount))));
+        },
+        setPixelRatio(dpr) {
+          mat.uniforms.uPixelRatio.value = dpr;
+        }
+      };
+    }
+
+    function hash1D(n) {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+      return x - Math.floor(x);
+    }
+
+    function valueNoise1D(x) {
+      const i = Math.floor(x);
+      const f = x - i;
+      const u = f * f * (3.0 - 2.0 * f);
+      return hash1D(i) * (1.0 - u) + hash1D(i + 1) * u;
+    }
+
+    function createFlameStateEngine() {
+      const fCfg = CONFIG.lighting.flicker;
+
+      let nextGustTimer = 5.0 + Math.random() * 6.5;
+      let gustActive = false;
+      let gustElapsed = 0.0;
+      let gustDuration = 2.0;
+      let gustDirX = 1.0;
+      let gustDirZ = 0.25;
+      let gustPeak = 0.48;
+
+      const flameState = {
+        flicker: 0.5,
+        signedSignal: 0.0,
+        mainGain: 1.0,
+        fillGain: 1.0,
+        haloGain: 1.0,
+        flameScaleH: 1.0,
+        flameScaleW: 1.0,
+        flameBright: 1.0,
+        emberGain: 1.0,
+        jitter: new THREE.Vector3(),
+        gustWind: new THREE.Vector2(),
+        gustEnvelope: 0.0
+      };
+
+      window.flameState = flameState;
+
+      function update(time, dt) {
+        const amt = Math.max(0.0, CONFIG.flickerAmount);
+
+        const slowBreath =
+          Math.sin(time * 1.42) * 0.44 +
+          Math.sin(time * 2.51 + 1.3) * 0.31 +
+          (valueNoise1D(time * 1.95 + 3.1) - 0.5) * 0.65;
+
+        const flutterBurstEnv = 0.28 + 0.72 * Math.pow(valueNoise1D(time * 0.78 + 19.4), 1.35);
+        const fastFlutter = (
+          (valueNoise1D(time * 10.8 + 4.2) - 0.5) * 1.15 +
+          (valueNoise1D(time * 19.5 + 13.7) - 0.5) * 0.65 +
+          Math.sin(time * 14.3 + 0.7) * 0.22
+        ) * flutterBurstEnv;
+
+        let gustEnv = 0.0;
+        let gustBrightnessSwing = 0.0;
+
+        if (!gustActive) {
+          nextGustTimer -= dt;
+          if (nextGustTimer <= 0.0) {
+            gustActive = true;
+            gustElapsed = 0.0;
+            gustDuration = fCfg.gustDurationMin + Math.random() * (fCfg.gustDurationMax - fCfg.gustDurationMin);
+            const angle = Math.random() * Math.PI * 2.0;
+            gustDirX = Math.cos(angle);
+            gustDirZ = Math.sin(angle) * 0.55;
+            gustPeak = 0.34 + Math.random() * 0.28;
+          }
+        } else {
+          gustElapsed += dt;
+          const u = gustElapsed / gustDuration;
+          if (u >= 1.0) {
+            gustActive = false;
+            nextGustTimer = fCfg.gustMinInterval + Math.random() * (fCfg.gustMaxInterval - fCfg.gustMinInterval);
+          } else {
+            const attack = smoothstepJS(0.0, 0.22, u);
+            const decay = 1.0 - smoothstepJS(0.28, 1.0, u);
+            const ripple = 0.78 + 0.22 * Math.sin(u * Math.PI * 5.0) + 0.20 * (valueNoise1D(time * 14.0) - 0.5);
+            gustEnv = attack * decay * gustPeak * ripple;
+            gustBrightnessSwing = (-Math.sin(u * Math.PI) * 0.55 + Math.sin(u * Math.PI * 2.0) * 0.32) * (gustPeak / 0.45);
+          }
+        }
+
+        const rawSigned = THREE.MathUtils.clamp(
+          slowBreath * 0.46 + fastFlutter * 0.42 + gustBrightnessSwing * 0.55,
+          -1.0,
+          1.0
+        );
+        const scaledSigned = THREE.MathUtils.clamp(rawSigned * amt, -1.25, 1.25);
+
+        flameState.flicker = THREE.MathUtils.clamp(0.5 + 0.5 * rawSigned, 0.0, 1.0);
+        flameState.signedSignal = scaledSigned;
+
+        flameState.mainGain    = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.mainLightGain, 0.55, 1.48);
+        flameState.fillGain    = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.fillLightGain, 0.72, 1.30);
+        flameState.haloGain    = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.haloGain,      0.80, 1.22);
+        flameState.flameScaleH = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.flameHeightGain, 0.72, 1.30);
+        flameState.flameScaleW = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.flameWidthGain,  0.86, 1.15);
+        flameState.flameBright = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.flameBrightGain, 0.62, 1.42);
+        flameState.emberGain   = THREE.MathUtils.clamp(1.0 + scaledSigned * fCfg.emberGain,       0.55, 1.48);
+
+        flameState.gustEnvelope = gustEnv * amt;
+        flameState.gustWind.set(gustDirX * gustEnv * amt, gustDirZ * gustEnv * amt);
+
+        const jAmp = fCfg.jitterPosAmp * Math.min(amt, 1.5);
+        flameState.jitter.set(
+          ((valueNoise1D(time * 5.2 + 2.1) - 0.5) * 1.5 + fastFlutter * 0.45) * jAmp + flameState.gustWind.x * 0.0040,
+          ((valueNoise1D(time * 4.6 + 8.7) - 0.5) * 1.1 + scaledSigned * 0.55) * jAmp * 0.90,
+          ((valueNoise1D(time * 4.9 + 15.3) - 0.5) * 1.5 + fastFlutter * 0.40) * jAmp + flameState.gustWind.y * 0.0040
+        );
+
+        return flameState;
+      }
+
+      return { update, state: flameState };
+    }
+
+    function buildLighting(scene, renderer, sharedLightUniforms, flameGroup) {
+      const cfg = CONFIG.lighting;
+
+      const envRT = buildWarmDarkPMREM(renderer);
+      scene.environment = envRT.texture;
+
+      // Local offset of the point light inside FlameAssembly (origin = wick tip - 1.5 mm)
+      const lightLocalBase = new THREE.Vector3(0.0, 0.0175, 0.0);
+      const lightWorldPos = new THREE.Vector3().copy(flameGroup.position).add(lightLocalBase);
+      cfg.flamePosition.copy(lightWorldPos);
+
+      const candleLight = new THREE.PointLight(
+        cfg.color,
+        cfg.intensity,
+        cfg.distance,
+        cfg.decay
+      );
+      candleLight.position.copy(lightLocalBase);
+      candleLight.castShadow = true;
+      candleLight.shadow.mapSize.set(CONFIG.renderer.shadowMapSize, CONFIG.renderer.shadowMapSize);
+      candleLight.shadow.camera.near = cfg.shadowNear;
+      candleLight.shadow.camera.far = cfg.distance + 0.5;
+      candleLight.shadow.bias = cfg.shadowBias;
+      candleLight.shadow.normalBias = cfg.shadowNormalBias;
+      candleLight.shadow.radius = cfg.shadowRadius;
+      flameGroup.add(candleLight);
+
+      const bounceLight = new THREE.PointLight(
+        cfg.bounceColor,
+        CONFIG.fillLightIntensity,
+        cfg.bounceDistance,
+        cfg.bounceDecay
+      );
+      bounceLight.position.copy(lightLocalBase);
+      bounceLight.castShadow = false;
+      flameGroup.add(bounceLight);
+
+      const localGlowLight = new THREE.PointLight(
+        cfg.localGlowColor,
+        cfg.localGlowIntensity,
+        cfg.localGlowDistance,
+        2.0
+      );
+      localGlowLight.position.set(lightLocalBase.x, lightLocalBase.y - 0.008, lightLocalBase.z + 0.004);
+      localGlowLight.castShadow = false;
+      flameGroup.add(localGlowLight);
+
+      const hemiLight = new THREE.HemisphereLight(
+        cfg.hemiSkyColor,
+        cfg.hemiGroundColor,
+        cfg.hemiIntensity
+      );
+      scene.add(hemiLight);
+
+      const dustMotes = createDustMotes(scene, sharedLightUniforms);
+
+      const debugSphereGeo = new THREE.SphereGeometry(0.006, 16, 12);
+      const debugSphereMat = new THREE.MeshBasicMaterial({
+        color: 0xfff4d6,
+        toneMapped: false
+      });
+      const debugLightMarker = new THREE.Mesh(debugSphereGeo, debugSphereMat);
+      debugLightMarker.position.copy(lightWorldPos);
+      debugLightMarker.visible = false;
+
+      function setDebugVisible(visible) {
+        debugLightMarker.visible = visible;
+        if (visible && !debugLightMarker.parent) {
+          scene.add(debugLightMarker);
+        } else if (!visible && debugLightMarker.parent) {
+          scene.remove(debugLightMarker);
+        }
+      }
+
+      function setShadowMapSize(size) {
+        if (candleLight.shadow.mapSize.x === size) return;
+        candleLight.shadow.mapSize.set(size, size);
+        if (candleLight.shadow.map) {
+          candleLight.shadow.map.dispose();
+          candleLight.shadow.map = null;
+        }
+      }
+
+      const flameStateEngine = createFlameStateEngine();
+      let baseIntensityOverride = cfg.intensity;
+
+      return {
+        candleLight,
+        bounceLight,
+        localGlowLight,
+        hemiLight,
+        dustMotes,
+        debugLightMarker,
+        envRT,
+        flameStateEngine,
+        setDebugVisible,
+        setShadowMapSize,
+        setBaseIntensity(val) {
+          baseIntensityOverride = val;
+        },
+        update(time, dt, flameUniforms) {
+          const flameState = flameStateEngine.update(time, dt);
+          const blow = THREE.MathUtils.clamp(flameUniforms.uBlowOut.value, 0.0, 1.0);
+          const litScale = Math.max(0.0, flameUniforms.uIntensity.value * (1.0 - blow));
+
+          const liveIntensity = baseIntensityOverride * flameState.mainGain * litScale;
+          candleLight.intensity = liveIntensity;
+          candleLight.position.set(
+            lightLocalBase.x + flameState.jitter.x + flameUniforms.uWind.value.x * 0.004,
+            lightLocalBase.y + flameState.jitter.y,
+            lightLocalBase.z + flameState.jitter.z + flameUniforms.uWind.value.y * 0.004
+          );
+
+          const ratio = baseIntensityOverride / Math.max(cfg.intensity, 0.001);
+          bounceLight.intensity = CONFIG.fillLightIntensity * ratio * flameState.fillGain * litScale;
+          bounceLight.position.copy(candleLight.position);
+
+          localGlowLight.intensity = cfg.localGlowIntensity * ratio * flameState.mainGain * litScale;
+          localGlowLight.position.set(
+            candleLight.position.x,
+            candleLight.position.y - 0.008,
+            candleLight.position.z + 0.004
+          );
+
+          // Compute exact world position from the unified FlameAssembly origin + local light offset
+          lightWorldPos.copy(flameGroup.position).add(candleLight.position);
+          cfg.flamePosition.copy(lightWorldPos);
+
+          sharedLightUniforms.uFlamePos.value.copy(lightWorldPos);
+          sharedLightUniforms.uLightColor.value.copy(candleLight.color);
+          sharedLightUniforms.uLightIntensity.value = liveIntensity;
+          sharedLightUniforms.uFlameEnergy.value = flameState.mainGain * litScale;
+          sharedLightUniforms.uFlickerGain.value = flameState.mainGain;
+
+          dustMotes.update(time);
+
+          if (debugLightMarker.visible) {
+            debugLightMarker.position.copy(lightWorldPos);
+          }
+
+          return flameState;
+        }
+      };
+    }
+
+    // ===== SMOKE =====
+    function buildSmoke(_scene) {
+      return {
+        update(_time, _dt) {}
+      };
+    }
+
+    // ===== POST =====
+
+    function patchBloomPassForCircularGlow(bloomPass) {
+      const allRTs = [
+        bloomPass.renderTargetBright,
+        ...(bloomPass.renderTargetsHorizontal || []),
+        ...(bloomPass.renderTargetsVertical || [])
+      ];
+      for (let i = 0; i < allRTs.length; i++) {
+        const rt = allRTs[i];
+        if (!rt || !rt.texture) continue;
+        rt.texture.minFilter = THREE.LinearFilter;
+        rt.texture.magFilter = THREE.LinearFilter;
+        rt.texture.needsUpdate = true;
+      }
+
+      if (bloomPass.materialHighPassFilter) {
+        const hp = bloomPass.materialHighPassFilter;
+        hp.uniforms.uSoftKnee = { value: CONFIG.bloomKnee };
+        hp.fragmentShader = /* glsl */ `
+          uniform sampler2D tDiffuse;
+          uniform vec3 defaultColor;
+          uniform float defaultOpacity;
+          uniform float luminosityThreshold;
+          uniform float smoothWidth;
+          uniform float uSoftKnee;
+          varying vec2 vUv;
+
+          void main() {
+            vec4 texel = texture2D(tDiffuse, vUv);
+            vec3 c = max(texel.rgb, vec3(0.0));
+            float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+
+            float knee = max(uSoftKnee, 0.05);
+            float soft = clamp(luma - luminosityThreshold + knee, 0.0, 2.0 * knee);
+            soft = (soft * soft) / max(4.0 * knee, 0.0001);
+            float contrib = max(soft, luma - luminosityThreshold) / max(luma, 0.0001);
+
+            vec3 bloomCol = c * max(contrib, 0.0);
+            float peak = max(max(bloomCol.r, bloomCol.g), bloomCol.b);
+            bloomCol *= 1.0 / (1.0 + peak * 0.14);
+
+            gl_FragColor = vec4(bloomCol, 1.0);
+          }
+        `;
+        hp.needsUpdate = true;
+      }
+
+      if (Array.isArray(bloomPass.separableBlurMaterials)) {
+        for (let i = 0; i < bloomPass.separableBlurMaterials.length; i++) {
+          const mat = bloomPass.separableBlurMaterials[i];
+          if (!mat || !mat.uniforms) continue;
+
+          const hasInvSize = Boolean(mat.uniforms.invSize);
+          const sizeUniformName = hasInvSize ? 'invSize' : 'texSize';
+          const stepExpr = hasInvSize ? 'invSize' : '(1.0 / max(texSize, vec2(1.0)))';
+
+          mat.fragmentShader = /* glsl */ `
+            #include <common>
+            varying vec2 vUv;
+            uniform sampler2D colorTexture;
+            uniform vec2 ${sizeUniformName};
+            uniform vec2 direction;
+
+            float trueGaussianPdf(float x, float sigma) {
+              return exp(-0.5 * (x * x) / (sigma * sigma));
+            }
+
+            void main() {
+              vec2 invStep = ${stepExpr};
+              float fRadius = float(KERNEL_RADIUS);
+              float fSigma = max(fRadius * 0.34, 0.85);
+              float weightSum = 1.0;
+              vec3 diffuseSum = texture2D(colorTexture, vUv).rgb;
+
+              for (int i = 1; i < KERNEL_RADIUS; i++) {
+                float x = float(i);
+                float u = x / fRadius;
+                float win = 1.0 - smoothstep(0.42, 1.0, u);
+                float w = trueGaussianPdf(x, fSigma) * win * win;
+                vec2 uvOffset = direction * invStep * x;
+                vec3 s1 = texture2D(colorTexture, clamp(vUv + uvOffset, 0.0005, 0.9995)).rgb;
+                vec3 s2 = texture2D(colorTexture, clamp(vUv - uvOffset, 0.0005, 0.9995)).rgb;
+                diffuseSum += (s1 + s2) * w;
+                weightSum += 2.0 * w;
+              }
+              gl_FragColor = vec4(diffuseSum / weightSum, 1.0);
+            }
+          `;
+          mat.needsUpdate = true;
+        }
+      }
+    }
+
+    function createCinematicPostShader() {
+      return {
+        uniforms: {
+          tDiffuse: { value: null },
+          uTime: { value: 0.0 },
+          uResolution: { value: new THREE.Vector2(1, 1) },
+          uFlameScreenPos: { value: new THREE.Vector2(0.5, 0.56) },
+          uFlameEnergy: { value: 1.0 },
+          uVignetteStrength: { value: CONFIG.vignetteStrength },
+          uGrain: { value: CONFIG.post.grain },
+          uAberration: { value: CONFIG.post.aberration },
+          uDofBlur: { value: CONFIG.post.dofBlur },
+          uGodRayStrength: { value: CONFIG.godRayStrength }
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D tDiffuse;
+          uniform float uTime;
+          uniform vec2 uResolution;
+          uniform vec2 uFlameScreenPos;
+          uniform float uFlameEnergy;
+          uniform float uVignetteStrength;
+          uniform float uGrain;
+          uniform float uAberration;
+          uniform float uDofBlur;
+          uniform float uGodRayStrength;
+
+          varying vec2 vUv;
+
+          ${NOISE_GLSL}
+
+          vec2 aspectDelta(vec2 uv, vec2 center) {
+            float aspect = uResolution.x / max(uResolution.y, 1.0);
+            vec2 d = uv - center;
+            d.x *= aspect;
+            return d;
+          }
+
+          void main() {
+            vec2 uv = vUv;
+            vec2 fromCenter = uv - vec2(0.5, 0.5);
+            float aspect = uResolution.x / max(uResolution.y, 1.0);
+
+            vec2 focusDelta = (uv - vec2(0.5, 0.48)) * vec2(min(aspect, 1.35), 1.0);
+            float focusDist = length(focusDelta);
+
+            float edgeBlurAmt = smoothstep(0.26, 0.92, focusDist);
+            float blurRadius = uDofBlur * edgeBlurAmt;
+
+            vec2 caDir = fromCenter * (uAberration * smoothstep(0.22, 0.85, length(fromCenter)));
+
+            vec3 col;
+            if (blurRadius > 0.00015) {
+              vec2 rScale = vec2(1.0 / max(aspect, 0.5), 1.0) * blurRadius;
+              vec3 accum = texture2D(tDiffuse, uv).rgb * 0.24;
+
+              const float w = 0.76 / 8.0;
+              accum += texture2D(tDiffuse, clamp(uv + vec2( 1.000,  0.000) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2(-1.000,  0.000) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2( 0.000,  1.000) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2( 0.000, -1.000) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2( 0.707,  0.707) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2(-0.707,  0.707) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2( 0.707, -0.707) * rScale, 0.001, 0.999)).rgb * w;
+              accum += texture2D(tDiffuse, clamp(uv + vec2(-0.707, -0.707) * rScale, 0.001, 0.999)).rgb * w;
+
+              float rShift = texture2D(tDiffuse, clamp(uv + caDir, 0.001, 0.999)).r;
+              float bShift = texture2D(tDiffuse, clamp(uv - caDir, 0.001, 0.999)).b;
+              col = vec3(mix(accum.r, rShift, 0.45), accum.g, mix(accum.b, bShift, 0.45));
+            } else {
+              float rCol = texture2D(tDiffuse, clamp(uv + caDir, 0.001, 0.999)).r;
+              float gCol = texture2D(tDiffuse, uv).g;
+              float bCol = texture2D(tDiffuse, clamp(uv - caDir, 0.001, 0.999)).b;
+              col = vec3(rCol, gCol, bCol);
+            }
+
+            vec2 flameDeltaAspect = aspectDelta(uv, uFlameScreenPos);
+            float flameDist = length(flameDeltaAspect);
+            float rayCircular = pow(1.0 - smoothstep(0.0, 0.34, flameDist), 2.0);
+            float rayMask = rayCircular * exp(-flameDist * 5.2);
+            if (rayMask > 0.0005 && uGodRayStrength > 0.0001 && uFlameEnergy > 0.01) {
+              vec3 raySum = vec3(0.0);
+              vec2 rayStep = (uFlameScreenPos - uv) * (1.0 / 8.0);
+              float jitter = hash12(gl_FragCoord.xy + fract(uTime * 13.7));
+              vec2 sampleUv = uv + rayStep * jitter;
+              float weight = 1.0;
+
+              for (int i = 0; i < 8; i++) {
+                sampleUv += rayStep;
+                vec2 clampedUv = clamp(sampleUv, 0.001, 0.999);
+                vec3 s = texture2D(tDiffuse, clampedUv).rgb;
+                vec3 bright = max(s - vec3(1.55), vec3(0.0));
+                raySum += bright * weight;
+                weight *= 0.80;
+              }
+              raySum *= (1.0 / 8.0);
+              col += raySum * vec3(1.00, 0.70, 0.30) * uGodRayStrength * rayMask * uFlameEnergy;
+            }
+
+            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            float shadowWeight = 1.0 - smoothstep(0.0, 0.18, luma);
+            float highWeight = smoothstep(0.18, 1.35, luma);
+
+            vec3 shadowGrade = vec3(0.95, 0.98, 1.02);
+            vec3 highGrade   = vec3(1.04, 0.98, 0.89);
+            col *= mix(vec3(1.0), shadowGrade, shadowWeight * 0.42);
+            col *= mix(vec3(1.0), highGrade, highWeight * 0.52);
+
+            vec2 vigUv = (uv - vec2(0.5, 0.43)) * 2.0;
+            vigUv.y *= mix(1.04, 1.24, smoothstep(0.43, 1.0, uv.y));
+            vigUv.x *= mix(1.08, 1.0, smoothstep(0.55, 1.25, aspect));
+
+            float vigR = length(vigUv);
+            float vigCurve = smoothstep(1.36, 0.24, vigR);
+            float vigExp = mix(0.65, 2.30, clamp(uVignetteStrength, 0.0, 1.8));
+            col *= pow(vigCurve, vigExp);
+
+            vec2 grainCoord = gl_FragCoord.xy + vec2(fract(uTime * 59.3) * 173.0, fract(uTime * 37.1) * 241.0);
+            float g1 = hash12(grainCoord);
+            float g2 = hash12(grainCoord + vec2(19.7, 43.1));
+            float triGrain = (g1 + g2) - 1.0;
+            float postLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            float grainMask = smoothstep(0.0015, 0.032, postLuma) * mix(1.15, 0.22, smoothstep(0.06, 0.72, postLuma));
+            float linearGrainAmp = uGrain * (0.010 + 0.14 * postLuma) * grainMask;
+            col += vec3(triGrain * linearGrainAmp);
+
+            float d1 = hash12(gl_FragCoord.xy + vec2(fract(uTime * 11.3) * 97.0, 17.3));
+            float d2 = hash12(gl_FragCoord.xy + vec2(53.1, fract(uTime * 17.9) * 131.0));
+            float triDither = (d1 + d2) - 1.0;
+            float ditherStep = max(0.00022, postLuma * 0.0036);
+            col += vec3(triDither * ditherStep);
+
+            gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
+          }
+        `
+      };
+    }
+
+    function buildPost(renderer, scene, camera) {
+      const pCfg = CONFIG.post;
+      const initW = window.innerWidth;
+      const initH = window.innerHeight;
+      const initDpr = renderer.getPixelRatio();
+      const isWebGL2 = renderer.capabilities.isWebGL2;
+
+      const rtType = isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+      const renderTarget = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(initW * initDpr)),
+        Math.max(1, Math.floor(initH * initDpr)),
+        {
+          type: rtType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: true,
+          stencilBuffer: false,
+          samples: isWebGL2 ? CONFIG.renderer.msaaSamples : 0
+        }
+      );
+
+      const composer = new EffectComposer(renderer, renderTarget);
+      composer.setPixelRatio(initDpr);
+      composer.setSize(initW, initH);
+
+      const renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      let bloomScale = 1.0;
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(initW * initDpr)), Math.max(1, Math.floor(initH * initDpr))),
+        pCfg.bloomStrength,
+        CONFIG.bloomRadius,
+        CONFIG.bloomThreshold
+      );
+      patchBloomPassForCircularGlow(bloomPass);
+      composer.addPass(bloomPass);
+
+      let aaPass;
+      let aaMode = 'FXAA';
+      if (!IS_MOBILE) {
+        aaPass = new SMAAPass(
+          Math.max(1, Math.floor(initW * initDpr)),
+          Math.max(1, Math.floor(initH * initDpr))
+        );
+        aaMode = 'SMAA';
+      } else {
+        aaPass = new ShaderPass(FXAAShader);
+        aaPass.material.uniforms['resolution'].value.set(
+          1.0 / Math.max(1, initW * initDpr),
+          1.0 / Math.max(1, initH * initDpr)
+        );
+        aaMode = 'FXAA';
+      }
+      composer.addPass(aaPass);
+
+      const cinematicPass = new ShaderPass(createCinematicPostShader());
+      cinematicPass.uniforms.uResolution.value.set(initW * initDpr, initH * initDpr);
+      composer.addPass(cinematicPass);
+
+      const outputPass = new OutputPass();
+      composer.addPass(outputPass);
+
+      const projVec = new THREE.Vector3();
+
+      function applyBloomSize(w, h, dpr) {
+        const bw = Math.max(1, Math.floor(w * dpr * bloomScale));
+        const bh = Math.max(1, Math.floor(h * dpr * bloomScale));
+        bloomPass.setSize(bw, bh);
+      }
+
+      function resize(width, height, pixelRatio) {
+        composer.setPixelRatio(pixelRatio);
+        composer.setSize(width, height);
+        applyBloomSize(width, height, pixelRatio);
+        if (aaMode === 'FXAA' && aaPass.material?.uniforms?.resolution) {
+          aaPass.material.uniforms['resolution'].value.set(
+            1.0 / Math.max(1, width * pixelRatio),
+            1.0 / Math.max(1, height * pixelRatio)
+          );
+        }
+        cinematicPass.uniforms.uResolution.value.set(width * pixelRatio, height * pixelRatio);
+      }
+
+      function setBloomScale(scale) {
+        bloomScale = scale;
+        applyBloomSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
+      }
+
+      function update(time, flameWorldPos, flameEnergy) {
+        bloomPass.strength = CONFIG.post.bloomStrength;
+        bloomPass.radius = CONFIG.bloomRadius;
+        bloomPass.threshold = CONFIG.bloomThreshold;
+        if (bloomPass.materialHighPassFilter?.uniforms?.uSoftKnee) {
+          bloomPass.materialHighPassFilter.uniforms.uSoftKnee.value = CONFIG.bloomKnee;
+        }
+        renderer.toneMappingExposure = CONFIG.post.exposure;
+
+        const u = cinematicPass.uniforms;
+        u.uTime.value = time;
+        u.uFlameEnergy.value = flameEnergy;
+        u.uVignetteStrength.value = CONFIG.vignetteStrength;
+        u.uGrain.value = CONFIG.post.grain;
+        u.uAberration.value = CONFIG.post.aberration;
+        u.uDofBlur.value = CONFIG.post.dofBlur;
+        u.uGodRayStrength.value = CONFIG.godRayStrength;
+
+        projVec.copy(flameWorldPos).project(camera);
+        u.uFlameScreenPos.value.set(projVec.x * 0.5 + 0.5, projVec.y * 0.5 + 0.5);
+        if (projVec.z > 1.0 || Math.abs(projVec.x) > 1.35 || Math.abs(projVec.y) > 1.35) {
+          u.uGodRayStrength.value = 0.0;
+        }
+      }
+
+      function render() {
+        composer.render();
+      }
+
+      return {
+        composer,
+        renderPass,
+        bloomPass,
+        aaPass,
+        aaMode,
+        cinematicPass,
+        outputPass,
+        resize,
+        setBloomScale,
+        getBloomScale: () => bloomScale,
+        update,
+        render
+      };
+    }
+
+    // ===== INPUT =====
+    // Keyboard debug toggle ("D"), flicker logger ("F"), reset ("R"), zoom (+/-), and arrow-key orbit.
+    function buildInput(_domElement, handlers) {
+      const heldKeys = new Set();
+
+      function onKeyDown(e) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          heldKeys.add(e.key);
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          handlers.onZoomIn();
+          return;
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          handlers.onZoomOut();
+          return;
+        }
+        if (e.repeat) return;
+        if (e.key === 'd' || e.key === 'D') {
+          handlers.onToggleDebug();
+        } else if (e.key === 'f' || e.key === 'F') {
+          handlers.onLogFlicker();
+        } else if (e.key === 'r' || e.key === 'R') {
+          handlers.onResetCamera();
+        }
+      }
+
+      function onKeyUp(e) {
+        heldKeys.delete(e.key);
+      }
+
+      function onBlur() {
+        heldKeys.clear();
+      }
+
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
+
+      return {
+        update(dt) {
+          let yawInput = 0;
+          let pitchInput = 0;
+          if (heldKeys.has('ArrowLeft')) yawInput += 1;
+          if (heldKeys.has('ArrowRight')) yawInput -= 1;
+          if (heldKeys.has('ArrowUp')) pitchInput -= 1;
+          if (heldKeys.has('ArrowDown')) pitchInput += 1;
+          if (yawInput !== 0 || pitchInput !== 0) {
+            handlers.onKeyOrbit(yawInput, pitchInput, dt);
+          }
+        },
+        dispose() {
+          window.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('keyup', onKeyUp);
+          window.removeEventListener('blur', onBlur);
+        }
+      };
+    }
+
+    // ===== AUDIO =====
+    function buildAudio() {
+      return {
+        update(_dt) {}
+      };
+    }
+
+    // ===== LOOP =====
+
+    function showError(message) {
+      const overlay = document.getElementById('error-overlay');
+      const msgEl = document.getElementById('error-message');
+      const loader = document.getElementById('loader');
+      if (msgEl) msgEl.textContent = message;
+      if (overlay) overlay.classList.add('visible');
+      if (loader) loader.classList.add('hidden');
+    }
+
+    function init() {
+      const container = document.getElementById('stage');
+      const loader = document.getElementById('loader');
+      const debugHud = document.getElementById('debug-hud');
+      const controlsHint = document.getElementById('controls-hint');
+      const btnZoomIn = document.getElementById('btn-zoom-in');
+      const btnZoomOut = document.getElementById('btn-zoom-out');
+      const btnResetView = document.getElementById('btn-reset-view');
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'high-performance',
+          stencil: false
+        });
+      } catch (err) {
+        showError('Unable to create WebGL renderer: ' + (err?.message || 'Unknown error'));
+        return;
+      }
+
+      const maxDpr = Math.min(window.devicePixelRatio || 1, CONFIG.renderer.maxPixelRatio);
+      let currentDpr = maxDpr;
+      let currentShadowSize = CONFIG.renderer.shadowMapSize;
+      let currentBloomScale = 1.0;
+
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = CONFIG.post.exposure;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.setPixelRatio(currentDpr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setClearColor(0x000000, 1);
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x000000);
+
+      const camera = new THREE.PerspectiveCamera(
+        CONFIG.camera.baseFov,
+        window.innerWidth / window.innerHeight,
+        CONFIG.camera.near,
+        CONFIG.camera.far
+      );
+
+      const activeCamBasePos = CONFIG.camera.basePosition.clone();
+      const activeCamBaseTarget = new THREE.Vector3(0.0, 0.18, 0.0);
+
+      function computeFraming(width, height) {
+        const aspect = Math.max(width / Math.max(height, 1), 0.25);
+        const camCfg = CONFIG.camera;
+
+        let fov = camCfg.baseFov;
+        let portraitFactor = 0.0;
+
+        if (aspect < 1.0) {
+          portraitFactor = Math.min(1.0 - aspect, 0.65) / 0.65;
+          fov = THREE.MathUtils.clamp(
+            camCfg.baseFov / Math.pow(aspect, 0.62),
+            camCfg.baseFov,
+            camCfg.maxPortraitFov
+          );
+        }
+
+        camera.aspect = aspect;
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+
+        activeCamBasePos.set(
+          camCfg.basePosition.x,
+          camCfg.basePosition.y + portraitFactor * camCfg.portraitLiftY,
+          camCfg.basePosition.z + portraitFactor * camCfg.portraitPullbackZ
+        );
+
+        const distToWall = activeCamBasePos.z - CONFIG.room.wall.z;
+        const horizonPitch = Math.atan2(-activeCamBasePos.y, distToWall);
+        const halfFovRad = THREE.MathUtils.degToRad(fov * 0.5);
+        const cameraPitch = horizonPitch - Math.atan(camCfg.horizonNdcY * Math.tan(halfFovRad));
+        const targetY = activeCamBasePos.y + activeCamBasePos.z * Math.tan(cameraPitch);
+
+        activeCamBaseTarget.set(0.0, targetY, 0.0);
+      }
+
+      computeFraming(window.innerWidth, window.innerHeight);
+      camera.position.copy(activeCamBasePos);
+      camera.lookAt(activeCamBaseTarget);
+
+      // Full 360-degree orbit + smooth scroll/pinch zoom controls
+      const ctrlCfg = CONFIG.camera.controls;
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.copy(activeCamBaseTarget);
+      controls.enableDamping = true;
+      controls.dampingFactor = ctrlCfg.dampingFactor;
+      controls.enableRotate = true;
+      controls.enableZoom = true;
+      controls.enablePan = true;
+      controls.screenSpacePanning = true;
+      controls.rotateSpeed = ctrlCfg.rotateSpeed;
+      controls.zoomSpeed = ctrlCfg.zoomSpeed;
+      controls.panSpeed = ctrlCfg.panSpeed;
+      controls.minDistance = ctrlCfg.minDistance;
+      controls.maxDistance = ctrlCfg.maxDistance;
+      controls.minPolarAngle = ctrlCfg.minPolarAngle;
+      controls.maxPolarAngle = ctrlCfg.maxPolarAngle;
+      controls.minAzimuthAngle = -Infinity;
+      controls.maxAzimuthAngle = Infinity;
+      controls.update();
+
+      let userHasInteracted = false;
+      let isUserDragging = false;
+      let breathBlend = 1.0;
+
+      const resetAnim = {
+        active: false,
+        elapsed: 0.0,
+        duration: 0.75,
+        startPos: new THREE.Vector3(),
+        startTarget: new THREE.Vector3()
+      };
+
+      const zoomAnim = {
+        active: false,
+        targetDistance: activeCamBasePos.distanceTo(activeCamBaseTarget)
+      };
+
+      const orbitOffset = new THREE.Vector3();
+      const orbitSpherical = new THREE.Spherical();
+
+      function hideControlsHint() {
+        if (controlsHint) controlsHint.classList.remove('visible');
+      }
+
+      function startCameraReset() {
+        zoomAnim.active = false;
+        resetAnim.active = true;
+        resetAnim.elapsed = 0.0;
+        resetAnim.startPos.copy(camera.position);
+        resetAnim.startTarget.copy(controls.target);
+        hideControlsHint();
+      }
+
+      function requestZoomStep(factor) {
+        userHasInteracted = true;
+        resetAnim.active = false;
+        hideControlsHint();
+        const currentDist = zoomAnim.active
+          ? zoomAnim.targetDistance
+          : camera.position.distanceTo(controls.target);
+        zoomAnim.targetDistance = THREE.MathUtils.clamp(
+          currentDist * factor,
+          ctrlCfg.minDistance,
+          ctrlCfg.maxDistance
+        );
+        zoomAnim.active = true;
+      }
+
+      function applyKeyboardOrbit(yawInput, pitchInput, dt) {
+        userHasInteracted = true;
+        resetAnim.active = false;
+        hideControlsHint();
+
+        orbitOffset.subVectors(camera.position, controls.target);
+        orbitSpherical.setFromVector3(orbitOffset);
+        orbitSpherical.theta += yawInput * ctrlCfg.keyOrbitSpeed * dt;
+        orbitSpherical.phi = THREE.MathUtils.clamp(
+          orbitSpherical.phi + pitchInput * ctrlCfg.keyOrbitSpeed * 0.85 * dt,
+          ctrlCfg.minPolarAngle,
+          ctrlCfg.maxPolarAngle
+        );
+        orbitOffset.setFromSpherical(orbitSpherical);
+        camera.position.copy(controls.target).add(orbitOffset);
+      }
+
+      controls.addEventListener('start', () => {
+        userHasInteracted = true;
+        isUserDragging = true;
+        resetAnim.active = false;
+        zoomAnim.active = false;
+        renderer.domElement.classList.add('dragging');
+        hideControlsHint();
+      });
+
+      controls.addEventListener('end', () => {
+        isUserDragging = false;
+        renderer.domElement.classList.remove('dragging');
+      });
+
+      renderer.domElement.addEventListener('dblclick', startCameraReset);
+      renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      if (btnZoomIn) {
+        btnZoomIn.addEventListener('click', () => requestZoomStep(ctrlCfg.keyZoomFactor));
+      }
+      if (btnZoomOut) {
+        btnZoomOut.addEventListener('click', () => requestZoomStep(1.0 / ctrlCfg.keyZoomFactor));
+      }
+      if (btnResetView) {
+        btnResetView.addEventListener('click', startCameraReset);
+      }
+
+      const sharedLightUniforms = {
+        uFlamePos: { value: CONFIG.lighting.flamePosition.clone() },
+        uLightColor: { value: new THREE.Color(CONFIG.lighting.color) },
+        uLightIntensity: { value: CONFIG.lighting.intensity },
+        uFlameEnergy: { value: 1.0 },
+        uFlickerGain: { value: 1.0 }
+      };
+
+      const room = buildRoom(scene, sharedLightUniforms);
+      const candle = buildCandle(scene, sharedLightUniforms);
+      const flame = buildFlame(scene, candle.tipWorldPos);
+      const lighting = buildLighting(scene, renderer, sharedLightUniforms, flame.flameGroup);
+      const smoke = buildSmoke(scene);
+      const post = buildPost(renderer, scene, camera);
+      const audio = buildAudio();
+
+      let debugEnabled = false;
+      let avgFrameMs = 16.6;
+
+      window.CANDLE_DEBUG = {
+        light: lighting.candleLight,
+        bounceLight: lighting.bounceLight,
+        localGlowLight: lighting.localGlowLight,
+        hemi: lighting.hemiLight,
+        candle,
+        flame: window.flame,
+        flameState: window.flameState,
+        post,
+        config: CONFIG,
+        camera,
+        controls,
+        resetCamera: startCameraReset,
+        renderer,
+        scene,
+        applyMaxAnisotropy: (tex) => applyMaxAnisotropy(tex, renderer),
+        setLit: (lit) => {
+          candle.setLit(lit);
+          flame.uniforms.uBlowOut.value = lit ? 0.0 : 1.0;
+        },
+        setBurn: (v) => {
+          candle.setBurn(v);
+          flame.syncAnchor(candle.tipWorldPos);
+        },
+        resetWick: () => candle.resetFreshWick(),
+        setBaseIntensity: (v) => lighting.setBaseIntensity(v)
+      };
+
+      function toggleDebug() {
+        debugEnabled = !debugEnabled;
+        lighting.setDebugVisible(debugEnabled);
+        if (debugHud) debugHud.classList.toggle('visible', debugEnabled);
+
+        const l = lighting.candleLight;
+        const fs = window.flameState;
+        console.log(
+          `[Candle Debug ${debugEnabled ? 'ON' : 'OFF'}] ` +
+          `AA=${post.aaMode}+${renderer.capabilities.isWebGL2 ? CONFIG.renderer.msaaSamples + 'xMSAA' : 'noMSAA'} | ` +
+          `candle=${CONFIG.candle.radialSegments}x${CONFIG.candle.heightSegments} | ` +
+          `main=${l.intensity.toFixed(2)} cd | fill=${lighting.bounceLight.intensity.toFixed(2)} cd | ` +
+          `flicker=${fs.flicker.toFixed(3)} (amt=${CONFIG.flickerAmount})`
+        );
+      }
+
+      function logFlicker() {
+        const fs = window.flameState;
+        console.log(
+          `[Flame Flicker] flicker=${fs.flicker.toFixed(3)} | ` +
+          `mainGain=${fs.mainGain.toFixed(3)} | fillGain=${fs.fillGain.toFixed(3)} | ` +
+          `haloGain=${fs.haloGain.toFixed(3)} | flameH=${fs.flameScaleH.toFixed(3)} | ` +
+          `jitter=(${(fs.jitter.x * 1000).toFixed(2)}, ${(fs.jitter.y * 1000).toFixed(2)}, ${(fs.jitter.z * 1000).toFixed(2)}) mm | ` +
+          `CONFIG.flickerAmount=${CONFIG.flickerAmount}`
+        );
+      }
+
+      const input = buildInput(renderer.domElement, {
+        onToggleDebug: toggleDebug,
+        onLogFlicker: logFlicker,
+        onResetCamera: startCameraReset,
+        onZoomIn: () => requestZoomStep(ctrlCfg.keyZoomFactor),
+        onZoomOut: () => requestZoomStep(1.0 / ctrlCfg.keyZoomFactor),
+        onKeyOrbit: applyKeyboardOrbit
+      });
+
+      function applyDpr(newDpr) {
+        currentDpr = newDpr;
+        renderer.setPixelRatio(currentDpr);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        post.resize(window.innerWidth, window.innerHeight, currentDpr);
+        lighting.dustMotes.setPixelRatio(currentDpr);
+      }
+
+      function onResize() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const ceilingDpr = Math.min(window.devicePixelRatio || 1, CONFIG.renderer.maxPixelRatio);
+        currentDpr = Math.min(currentDpr, ceilingDpr);
+
+        computeFraming(w, h);
+        if (!userHasInteracted) {
+          camera.position.copy(activeCamBasePos);
+          controls.target.copy(activeCamBaseTarget);
+          controls.update();
+        }
+        renderer.setPixelRatio(currentDpr);
+        renderer.setSize(w, h);
+        post.resize(w, h, currentDpr);
+        lighting.dustMotes.setPixelRatio(currentDpr);
+      }
+      window.addEventListener('resize', onResize, { passive: true });
+
+      const gov = CONFIG.renderer.governor;
+      let govElapsed = 0.0;
+      let govFrames = 0;
+      let govStepIndex = 0;
+      let consecutiveFastWindows = 0;
+
+      function applyGovernorTier(tier, reason) {
+        const ceilingDpr = Math.min(window.devicePixelRatio || 1, CONFIG.renderer.maxPixelRatio);
+
+        if (tier === 0) {
+          applyDpr(ceilingDpr);
+          currentShadowSize = 2048;
+          lighting.setShadowMapSize(currentShadowSize);
+          currentBloomScale = 1.0;
+          post.setBloomScale(currentBloomScale);
+        } else if (tier === 1) {
+          const nextDpr = Math.max(CONFIG.renderer.minPixelRatio, Math.min(ceilingDpr * 0.75, 1.35));
+          applyDpr(nextDpr);
+        } else if (tier === 2) {
+          const nextDpr = Math.max(CONFIG.renderer.minPixelRatio, Math.min(ceilingDpr * 0.55, 1.0));
+          applyDpr(nextDpr);
+        } else if (tier === 3) {
+          currentShadowSize = 1024;
+          lighting.setShadowMapSize(currentShadowSize);
+        } else if (tier === 4) {
+          currentBloomScale = 0.5;
+          post.setBloomScale(currentBloomScale);
+        } else if (tier === 5) {
+          currentShadowSize = 512;
+          lighting.setShadowMapSize(currentShadowSize);
+        } else if (tier === 6) {
+          currentBloomScale = 0.25;
+          post.setBloomScale(currentBloomScale);
+        }
+
+        console.log(
+          `[Performance Governor] Tier ${tier} (${reason}) -> ` +
+          `DPR=${currentDpr.toFixed(2)}, shadowMap=${currentShadowSize}px, bloomScale=${currentBloomScale}`
+        );
+      }
+
+      function updatePerformanceGovernor(dt) {
+        if (!gov.enabled) return;
+        govElapsed += dt;
+        govFrames++;
+
+        if (govElapsed >= gov.windowSec) {
+          avgFrameMs = (govElapsed / Math.max(govFrames, 1)) * 1000.0;
+
+          if (avgFrameMs > gov.highFrameMs && govStepIndex < 6) {
+            govStepIndex++;
+            consecutiveFastWindows = 0;
+            applyGovernorTier(govStepIndex, `avg ${avgFrameMs.toFixed(1)} ms > ${gov.highFrameMs} ms`);
+          } else if (avgFrameMs < gov.lowFrameMs && govStepIndex > 0) {
+            consecutiveFastWindows++;
+            if (consecutiveFastWindows >= gov.recoveryWindows) {
+              govStepIndex--;
+              consecutiveFastWindows = 0;
+              applyGovernorTier(govStepIndex, `recovered avg ${avgFrameMs.toFixed(1)} ms`);
+            }
+          } else {
+            consecutiveFastWindows = 0;
+          }
+
+          govElapsed = 0.0;
+          govFrames = 0;
+        }
+      }
+
+      const prevBreathPos = new THREE.Vector3();
+      const prevBreathTarget = new THREE.Vector3();
+      const currBreathPos = new THREE.Vector3();
+      const currBreathTarget = new THREE.Vector3();
+      const breath = CONFIG.camera.breathing;
+
+      function clampOrbitTarget(target) {
+        const rXZ = Math.hypot(target.x, target.z);
+        if (rXZ > ctrlCfg.panRadiusXZ) {
+          const s = ctrlCfg.panRadiusXZ / rXZ;
+          target.x *= s;
+          target.z *= s;
+        }
+        target.y = THREE.MathUtils.clamp(target.y, ctrlCfg.panMinY, ctrlCfg.panMaxY);
+      }
+
+      function updateCameraAndControls(elapsed, dt) {
+        camera.position.sub(prevBreathPos);
+        controls.target.sub(prevBreathTarget);
+
+        if (resetAnim.active) {
+          resetAnim.elapsed += dt;
+          const t = Math.min(resetAnim.elapsed / resetAnim.duration, 1.0);
+          const ease = 1.0 - Math.pow(1.0 - t, 3.0);
+          camera.position.lerpVectors(resetAnim.startPos, activeCamBasePos, ease);
+          controls.target.lerpVectors(resetAnim.startTarget, activeCamBaseTarget, ease);
+          if (t >= 1.0) {
+            resetAnim.active = false;
+            userHasInteracted = false;
+          }
+        } else if (zoomAnim.active) {
+          orbitOffset.subVectors(camera.position, controls.target);
+          const currDist = orbitOffset.length();
+          if (currDist > 0.0001) {
+            const nextDist = THREE.MathUtils.lerp(currDist, zoomAnim.targetDistance, Math.min(1.0, dt * 10.0));
+            orbitOffset.multiplyScalar(nextDist / currDist);
+            camera.position.copy(controls.target).add(orbitOffset);
+            if (Math.abs(nextDist - zoomAnim.targetDistance) < 0.001) {
+              zoomAnim.active = false;
+            }
+          }
+        }
+
+        controls.update();
+        clampOrbitTarget(controls.target);
+
+        if (camera.position.y < ctrlCfg.minCameraY) {
+          camera.position.y = ctrlCfg.minCameraY;
+        }
+
+        const targetBlend = (isUserDragging || resetAnim.active || zoomAnim.active) ? 0.0 : 1.0;
+        breathBlend += (targetBlend - breathBlend) * Math.min(1.0, dt * 6.0);
+
+        const dx = Math.sin(elapsed * breath.freqX) * breath.ampX * breathBlend;
+        const dy = Math.sin(elapsed * breath.freqY + 1.3) * breath.ampY * breathBlend;
+        const dz = Math.sin(elapsed * breath.freqZ + 2.7) * breath.ampZ * breathBlend;
+
+        currBreathPos.set(dx, dy, dz);
+        currBreathTarget.set(dx * breath.targetScale, dy * breath.targetScale, 0.0);
+
+        camera.position.add(currBreathPos);
+        controls.target.add(currBreathTarget);
+        camera.lookAt(controls.target);
+
+        prevBreathPos.copy(currBreathPos);
+        prevBreathTarget.copy(currBreathTarget);
+      }
+
+      let lastTime = performance.now();
+      let elapsed = 0;
+      let firstFrameRendered = false;
+      const wickTipWorldPos = new THREE.Vector3();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min((now - lastTime) * 0.001, 0.1);
+        lastTime = now;
+        elapsed += dt;
+
+        updatePerformanceGovernor(dt);
+        updateCameraAndControls(elapsed, dt);
+
+        input.update(dt);
+        // Compute current wick tip (including S-curve & uBurn lowering) and anchor unified FlameAssembly 1.5 mm below it
+        candle.getWickTipWorldPos(wickTipWorldPos);
+        flame.syncAnchor(wickTipWorldPos);
+
+        const flameState = lighting.update(elapsed, dt, flame.uniforms);
+        candle.update(elapsed, dt, flameState);
+        const totalWind = flame.update(elapsed, dt, camera, flameState, candle.state.emberIntensity);
+        room.update(elapsed, totalWind, camera);
+        smoke.update(elapsed, dt);
+        audio.update(dt);
+
+        post.update(elapsed, sharedLightUniforms.uFlamePos.value, sharedLightUniforms.uFlameEnergy.value);
+
+        if (debugEnabled && debugHud) {
+          const l = lighting.candleLight;
+          const fps = 1000.0 / Math.max(avgFrameMs, 0.1);
+          const camDist = camera.position.distanceTo(controls.target);
+          debugHud.textContent =
+            `DEBUG (D) | ${Math.round(fps)} fps (${avgFrameMs.toFixed(1)} ms) | Tier ${govStepIndex} | ${post.aaMode}\n` +
+            `DPR ${currentDpr.toFixed(2)} | Shadow ${currentShadowSize}px PCFSoft | Bloom ${currentBloomScale}x | Dist ${camDist.toFixed(2)}m\n` +
+            `Lights: main ${l.intensity.toFixed(2)} cd | fill ${lighting.bounceLight.intensity.toFixed(2)} cd | exp ${CONFIG.post.exposure.toFixed(2)}\n` +
+            `Flicker (F): sig ${flameState.flicker.toFixed(3)} | main ${flameState.mainGain.toFixed(2)}x | halo ${flameState.haloGain.toFixed(2)}x | flameH ${flameState.flameScaleH.toFixed(2)}x`;
+        }
+
+        post.render();
+
+        if (!firstFrameRendered) {
+          firstFrameRendered = true;
+          requestAnimationFrame(() => {
+            if (loader) loader.classList.add('hidden');
+            if (controlsHint && !userHasInteracted) {
+              controlsHint.classList.add('visible');
+              setTimeout(() => hideControlsHint(), 5500);
+            }
+          });
+        }
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', init, { once: true });
+    } else {
+      init();
+    }
+  </script>
+</body>
+</html>
