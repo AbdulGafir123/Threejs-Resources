@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liquid bubbles, top lighting</title>
+<!-- Look inspired by Owen Jenkins: youtube.com/watch?v=34pqDXd1CTU
+     Code written new for the browser. -->
+<style>
+/* Full screen picture */
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font:13px system-ui,sans-serif;color:#12304a}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- Picture shader: follows each camera ray through skin and balls -->
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+#define N 15
+uniform vec4 B[N];
+uniform vec2 res;
+uniform float specks, dist;
+uniform mat3 cam;
+out vec4 o;
+
+/* Room from the top lighting lab: round lamp above, tiled floor, black space.
+   "at" is the point the ray starts from, so the glass sees the room correctly. */
+vec3 at;
+uniform float power;
+const float LAMP_R=0.68, LAMP_Y=2.15, FLOOR_Y=-1.45;
+#define EMIT (vec3(12.5)*power)
+float lampHit(vec3 d){
+  float t=(LAMP_Y-at.y)/d.y;
+  return d.y>0.0&&t>0.0 ? 1.0-smoothstep(LAMP_R-0.015,LAMP_R+0.015,length(at.xz+t*d.xz)) : 0.0;
+}
+/* exact light from a round lamp onto a flat floor */
+float floorLight(float r){
+  float H=LAMP_Y-FLOOR_Y, k=H*H+r*r+LAMP_R*LAMP_R;
+  return 1.5708*(1.0-(H*H+r*r-LAMP_R*LAMP_R)/sqrt(k*k-4.0*LAMP_R*LAMP_R*r*r));
+}
+/* The lamp body: metal rim, domed cap, neck and cable */
+void tube(vec3 d,float r,float lo,float hi,inout float best,inout vec3 n){
+  float a=dot(d.xz,d.xz), b=dot(at.xz,d.xz), q=b*b-a*(dot(at.xz,at.xz)-r*r);
+  if(q<=0.0) return;
+  float t=(-b-sqrt(q))/a, y=at.y+t*d.y;
+  if(t>0.0&&t<best&&y>lo&&y<hi){best=t; vec2 m=(at.xz+t*d.xz)/r; n=vec3(m.x,0.0,m.y);}
+}
+void dome(vec3 d,inout float best,inout vec3 n){
+  vec3 R=vec3(0.75,0.36,0.75), o=(at-vec3(0.0,LAMP_Y+0.13,0.0))/R, v=d/R;
+  float a=dot(v,v), b=dot(o,v), q=b*b-a*(dot(o,o)-1.0);
+  if(q<=0.0) return;
+  float t=(-b-sqrt(q))/a;
+  if(t>0.0&&t<best&&o.y+t*v.y>0.0){best=t; n=normalize((o+t*v)/R);}
+}
+vec3 studio(vec3 d){
+  vec3 c=vec3(0.0012);
+  /* smooth matte black floor: soft light pool, no shine, no lines */
+  float tf=(FLOOR_Y-at.y)/d.y;
+  if(d.y<0.0&&tf>0.0){
+    float r=length(at.xz+tf*d.xz);
+    float shade=1.0-0.55*smoothstep(1.6,0.2,r);
+    c+=EMIT*(0.05/3.14159)*floorLight(r)*shade;
+    /* soft matte shine: a blurred mirror image of the lamp, stronger at low angles */
+    vec2 q=at.xz+tf*d.xz;
+    float run=(LAMP_Y-FLOOR_Y)/(-d.y), wide=LAMP_R+0.28*run;
+    float off=length(q+d.xz*run)/wide;
+    float F=0.04+0.96*pow(1.0-clamp(-d.y,0.0,1.0),5.0);
+    c+=EMIT*F*0.6*(LAMP_R*LAMP_R)/(wide*wide)*exp(-off*off*1.6)*mix(shade,1.0,0.4);
+  }
+  /* wide soft glow around the lamp so the glass can be read (by eye) */
+  c+=vec3(0.55)*pow(max(d.y,0.0),5.0)*power;
+  float best=1e9; vec3 n=vec3(0);
+  tube(d,0.76,LAMP_Y,LAMP_Y+0.13,best,n);
+  dome(d,best,n);
+  tube(d,0.09,LAMP_Y+0.47,LAMP_Y+0.62,best,n);
+  tube(d,0.012,LAMP_Y+0.62,30.0,best,n);
+  if(best<1e8){
+    /* dark satin metal with two soft highlights */
+    float a=pow(max(dot(reflect(d,n),normalize(vec3(-0.7,0.35,0.6))),0.0),14.0);
+    float b=pow(max(dot(reflect(d,n),normalize(vec3(0.8,0.1,-0.5))),0.0),30.0);
+    float edge=pow(1.0-abs(dot(n,d)),3.0);
+    return vec3(0.006+0.012*max(n.y,0.0)+0.09*a+0.07*b+0.035*edge);
+  }
+  /* underside: black bezel ring around the glowing diffuser */
+  float tl=(LAMP_Y-at.y)/d.y;
+  if(d.y>0.0&&tl>0.0){
+    float r=length(at.xz+tl*d.xz);
+    if(r<0.76) return r<LAMP_R ? vec3(0.02)+EMIT*(1.0-0.35*pow(r/LAMP_R,4.0)) : vec3(0.008+0.05*smoothstep(0.72,0.76,r));
+  }
+  return c;
+}
+/* extra lamp glint on glass surfaces */
+float lamps(vec3 d){return 4.0*lampHit(d)*power;}
+
+/* film style tone curve, same as the top lighting file */
+vec3 tone(vec3 c){
+  c=clamp((c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14),0.0,1.0);
+  return pow(c,vec3(1.0/2.2));
+}
+
+/* Outer skin: all balls melted together and slightly bigger */
+float skin(vec3 p){
+  float d=9.0;
+  for(int i=0;i<N;i++){
+    float s=length(p-B[i].xyz)-B[i].w-0.007;
+    float h=clamp(0.5+0.5*(d-s)/0.13,0.0,1.0);
+    d=mix(d,s,h)-0.13*h*(1.0-h);
+  }
+  return d;
+}
+
+/* Inner balls: each is a sphere cut flat by its neighbours.
+   The ray hit is solved exactly, so there are no stepping rings.
+   Returns entry and exit distance, plus the surface direction at both. */
+bool cell(int i,vec3 ro,vec3 rd,out float t0,out float t1,out vec3 n0,out vec3 n1){
+  vec3 q=ro-B[i].xyz; float b=dot(q,rd), k=b*b-dot(q,q)+B[i].w*B[i].w;
+  if(k<=0.0) return false;
+  float s=sqrt(k); t0=-b-s; t1=-b+s;
+  n0=(q+rd*t0)/B[i].w; n1=(q+rd*t1)/B[i].w;
+  for(int j=0;j<N;j++){
+    if(j==i) continue;
+    vec3 c=B[j].xyz-B[i].xyz; float L=max(length(c),0.01); vec3 m=c/L;
+    float off=(L*L+B[i].w*B[i].w-B[j].w*B[j].w)/(2.0*L)-0.005;
+    float den=dot(rd,m), dist=off-dot(q,m);
+    if(abs(den)<1e-5){ if(dist<0.0) return false; continue; }
+    float t=dist/den;
+    if(den>0.0){ if(t<t1){t1=t;n1=m;} } else if(t>t0){t0=t;n0=m;}
+  }
+  return t1>t0;
+}
+
+/* Surface direction of the skin */
+vec3 nSkin(vec3 p){
+  vec2 k=vec2(1,-1); float e=0.003;
+  return normalize(k.xyy*skin(p+k.xyy*e)+k.yyx*skin(p+k.yyx*e)+k.yxy*skin(p+k.yxy*e)+k.xxx*skin(p+k.xxx*e));
+}
+float fres(vec3 d,vec3 n){return 0.045+0.955*pow(1.0-clamp(abs(dot(d,n)),0.0,1.0),4.0);}
+
+/* Tiny air bubbles: real little spheres inside the liquid.
+   Each one has a mirror like dark edge, a clear middle and a glint. */
+vec3 rnd(vec3 c){
+  uvec3 v=uvec3(ivec3(c)+1000)*1664525u+1013904223u;
+  v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u;
+  v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+  return vec3(v&0xffffu)/65535.0;
+}
+/* Smooth random clumps, so bubbles gather in unpredictable places */
+float clump(vec3 p){
+  vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  float a[8];
+  for(int k=0;k<8;k++) a[k]=rnd(i+vec3(k&1,(k>>1)&1,k>>2)+71.0).x;
+  return mix(mix(mix(a[0],a[1],f.x),mix(a[2],a[3],f.x),f.y),mix(mix(a[4],a[5],f.x),mix(a[6],a[7],f.x),f.y),f.z);
+}
+/* Tilted grid: hides any rows and columns */
+const mat3 TILT=mat3(0.36,0.48,-0.80,-0.80,0.60,0.0,0.48,0.64,0.60);
+void air(vec3 q,vec3 d,float len,inout vec3 col,inout vec3 weight){
+  const float S=24.0;
+  q=TILT*q; vec3 dt=TILT*d;
+  vec3 prev=vec3(1e5); int found=0;
+  for(int i=0;i<60;i++){
+    float t=float(i)*0.016; if(t>len||found>3) break;
+    vec3 c=floor((q+dt*t)*S);
+    if(all(equal(c,prev))) continue;
+    prev=c;
+    vec3 r2=rnd(c+17.0);
+    float g=clump(c*0.17);
+    if(r2.x>specks*0.3*g*g*g) continue;
+    float rad=(0.06+0.2*r2.y*r2.y*r2.y*r2.y)/S;
+    vec3 m=(c+0.14+0.72*rnd(c))/S, oc=m-q;
+    float along=dot(oc,dt); if(along<0.0||along>len) continue;
+    vec3 side=(oc-dt*along)*TILT; float b=length(side)/rad;
+    float soft=0.0015/rad;
+    float cover=1.0-smoothstep(1.0-soft,1.0+soft,b);
+    if(cover<=0.0) continue;
+    /* real path through an air ball: bend in, then bend out */
+    vec3 n=normalize(-side/rad-d*sqrt(max(1.0-b*b,0.0)));
+    vec3 in1=refract(d,n,1.333), look;
+    if(dot(in1,in1)==0.0) look=studio(reflect(d,n))*0.45;
+    else{
+      vec3 n2=reflect(n,normalize(cross(cross(n,in1),in1)));
+      vec3 out1=refract(in1,-normalize(n2),0.75);
+      float F=fres(d,n);
+      look=mix(studio(out1),studio(reflect(d,n)),F);
+    }
+    look*=1.0-0.7*smoothstep(0.55,0.9,b)*(1.0-smoothstep(0.92,1.0,b));
+    look+=power*1.2*(1.0-smoothstep(0.1,0.35,length(n-normalize(vec3(0.0,0.9,0.45)))));
+    col+=weight*cover*0.85*look; weight*=1.0-cover*0.85;
+    found++;
+  }
+}
+
+void main(){
+  vec2 uv=(gl_FragCoord.xy*2.0-res)/min(res.x,res.y);
+  vec3 ro=cam*vec3(0,0,dist)+vec3(0,0.55,0), rd=cam*normalize(vec3(uv*1.3,-5));
+  float t=dist-2.5; bool hit=false;
+  for(int i=0;i<80&&t<dist+2.5;i++){float d=skin(ro+rd*t); if(d<0.0015){hit=true;break;} t+=d*0.9;}
+  if(!hit){at=ro; o=vec4(tone(studio(rd))+(rnd(vec3(gl_FragCoord.xy,1.0)).x-0.5)/255.0,1);return;}
+  vec3 p=ro+rd*t, n=nSkin(p);
+  at=p; vec3 r=reflect(rd,n);
+  float F=fres(rd,n);
+  vec3 col=studio(r)*F+lamps(r)*0.09, weight=vec3(1.0-F);
+  vec3 d=refract(rd,n,1.0/1.08);
+  air(p+7.3,d,0.07,col,weight);
+  int last=-1;
+  /* Pass through up to three balls, one behind the other */
+  for(int k=0;k<3;k++){
+    int id=-1; float a=1e3,b=0.0; vec3 na,nb;
+    for(int i=0;i<N;i++){
+      float t0,t1; vec3 m0,m1;
+      if(i!=last && cell(i,p,d,t0,t1,m0,m1) && t1>0.01 && t0<a){id=i;a=t0;b=t1;na=m0;nb=m1;}
+    }
+    if(id<0) break;
+    p+=d*max(a,0.0);
+    at=p; n=na; r=reflect(d,n); F=fres(d,n);
+    col+=weight*(studio(r)*F+lamps(r)*0.07);
+    float rim=pow(1.0-abs(dot(d,n)),3.0);
+    weight*=(1.0-F)*mix(vec3(1.0),vec3(0.36),rim);
+    vec3 inD=refract(d,n,1.0/1.33);
+    float t0,t1; vec3 m0,m1;
+    if(!cell(id,p,inD,t0,t1,m0,m1)) break;
+    float len=max(t1,0.0);
+    air(p-B[id].xyz+float(id)*3.7,inD,len,col,weight);
+    p+=inD*len; at=p; n=m1;
+    /* light from above scattered in the water (by eye) */
+    col+=weight*len*vec3(0.055)*power*(0.6+0.4*inD.y);
+    weight*=exp(-len*vec3(0.13));
+    vec3 outD=refract(inD,-n,1.33);
+    if(dot(outD,outD)==0.0){
+      /* Mirror bounce inside the ball, then leave */
+      inD=reflect(inD,-n);
+      if(cell(id,p-n*0.002,inD,t0,t1,m0,m1)){p+=inD*max(t1,0.0); n=m1;}
+      outD=refract(inD,-n,1.33);
+      if(dot(outD,outD)==0.0) outD=inD;
+    }
+    /* tilt per ball so the white shapes do not repeat */
+    d=normalize(outD+(rnd(vec3(float(id)))-0.5)*0.22); last=id;
+  }
+  at=p; col+=weight*studio(d);
+  o=vec4(tone(col),1);
+}
+</script>
+
+<script>
+/* Setup WebGL2 */
+const cv=document.getElementById('c'), gl=cv.getContext('webgl2'), $=id=>document.getElementById(id);
+if(!gl) document.body.textContent='This browser cannot run WebGL2. Try the newest Chrome.';
+function shader(type,src){
+  const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog,shader(gl.VERTEX_SHADER,`#version 300 es
+void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.0-1.0,0,1);}`));
+gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,$('fs').textContent.trim()));
+gl.linkProgram(prog); gl.useProgram(prog);
+const U=n=>gl.getUniformLocation(prog,n);
+
+/* 13 balls: x, y, z, radius (read by eye from the reference picture) */
+const balls=[
+ [-.58,0,0,.39],[-.02,.64,-.25,.29],[.05,.38,.05,.32],[.62,.29,0,.34],
+ [-.29,.24,.42,.18],[-.02,-.11,.3,.29],[.36,.02,.36,.17],[.48,-.27,.05,.25],
+ [.04,-.53,.05,.3],[-.37,-.57,.12,.17],[-.16,-.77,.1,.12],[.4,-.57,.05,.13],[-.4,.4,-.2,.19],[-.1,.04,-.46,.37],[.25,-.24,-.42,.31]
+].map(([x,y,z,r])=>({x:x*.93,y:y*.93,z,r,hx:x*.93,hy:y*.93,hz:z,vx:0,vy:0,vz:0}));
+const data=new Float32Array(60);
+
+/* Camera: drag empty space to orbit, wheel to zoom, drag a ball to pull it */
+const LAMP=2.3; let on=1, glow=1;
+let held=null, mx=0, my=0, yaw=0, pitch=-0.1, dist=8.5, turning=null;
+const cam=new Float32Array(9);
+function aim(){const a=Math.cos(yaw), b=Math.sin(yaw), c=Math.cos(pitch), d=Math.sin(pitch);
+  cam.set([a,0,-b, b*d,c,a*d, b*c,-d,a*c]);}
+aim();
+function point(e){const m=Math.min(innerWidth,innerHeight);
+  mx=(e.clientX*2-innerWidth)/m*1.3; my=(innerHeight-e.clientY*2)/m*1.3;}
+/* where a ball sits as seen by the camera */
+const view=b=>[0,3,6].map(k=>cam[k]*b.x+cam[k+1]*(b.y-0.55)+cam[k+2]*b.z);
+cv.oncontextmenu=e=>e.preventDefault();
+cv.onpointerdown=e=>{point(e); cv.setPointerCapture(e.pointerId);
+  let best=-9; held=null;
+  if(e.button===0){const [x,y,z]=view({x:0,y:LAMP,z:0}), k=5/(dist-z);
+   if(Math.hypot(x*k-mx,(y*k-my)*2)<0.76*k){on=1-on; return;}}
+  if(e.button===0&&!e.shiftKey) balls.forEach(b=>{const [x,y,z]=view(b), k=dist/(dist-z);
+    if(Math.hypot(x*k*5/dist-mx*1,y*k*5/dist-my)<b.r*k*5/dist&&z>best){best=z; held=b;}});
+  if(!held) turning=[e.clientX,e.clientY];};
+cv.onpointermove=e=>{point(e); if(!turning) return;
+  yaw-=(e.clientX-turning[0])*0.008;
+  pitch=Math.max(-0.75,Math.min(0.12,pitch-(e.clientY-turning[1])*0.008));
+  turning=[e.clientX,e.clientY]; aim();};
+cv.onpointerup=cv.onpointercancel=()=>{held=null; turning=null;};
+cv.onwheel=e=>{e.preventDefault(); dist=Math.max(6,Math.min(12,dist*Math.exp(e.deltaY*0.001)));};
+
+/* Locked settings chosen by Abdul (the last three were the starting values) */
+const SET={specks:0.8, res:1.5, squish:0.8, pull:2.5, wob:0.25};
+
+/* Soft body motion: pull to center, push apart when too close */
+function step(dt,time){
+  const sq=SET.squish, pull=SET.pull, wob=SET.wob;
+  balls.forEach((a,i)=>{
+    const k=pull*3;
+    a.vx+=((a.hx-a.x)*k+Math.sin(time*1.3+i*2)*wob*.4)*dt;
+    a.vy+=((a.hy-a.y)*k+Math.cos(time*1.1+i*3)*wob*.4)*dt;
+    a.vz+=((a.hz-a.z)*k+Math.sin(time+i)*wob*.3)*dt;
+    for(let j=i+1;j<balls.length;j++){
+      const b=balls[j], dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z, d=Math.hypot(dx,dy,dz)||.001;
+      /* never push harder than the starting layout already sits */
+      const rest=Math.min((a.r+b.r)*sq, Math.hypot(b.hx-a.hx,b.hy-a.hy,b.hz-a.hz));
+      if(d<rest){const f=(rest-d)*30*dt/d;
+        a.vx-=dx*f; a.vy-=dy*f; a.vz-=dz*f; b.vx+=dx*f; b.vy+=dy*f; b.vz+=dz*f;}
+    }
+  });
+  if(held){const [x,y,z]=view(held), k=(dist-z)/5, ex=mx*k-x, ey=my*k-y;
+    held.vx+=(cam[0]*ex+cam[3]*ey)*60*dt; held.vy+=(cam[1]*ex+cam[4]*ey)*60*dt; held.vz+=(cam[2]*ex+cam[5]*ey)*60*dt;}
+  balls.forEach(b=>{const k=Math.exp(-3*dt); b.vx*=k; b.vy*=k; b.vz*=k;
+    b.x+=b.vx*dt; b.y+=b.vy*dt; b.z+=b.vz*dt;});
+}
+
+/* Draw loop */
+let last=performance.now();
+function frame(t){
+  let left=Math.min(.05,(t-last)/1000); last=t;
+  while(left>0){const dt=Math.min(left,1/120); step(dt,t/1000); left-=dt;}
+  const k=SET.res*Math.min(devicePixelRatio,1.5), w=innerWidth*k|0, h=innerHeight*k|0;
+  if(cv.width!==w||cv.height!==h){cv.width=w; cv.height=h; gl.viewport(0,0,w,h);}
+  balls.forEach((b,i)=>data.set([b.x,b.y,b.z,b.r],i*4));
+  gl.uniform4fv(U('B'),data); gl.uniform2f(U('res'),w,h); gl.uniform1f(U('specks'),SET.specks);
+  gl.uniformMatrix3fv(U('cam'),false,cam); gl.uniform1f(U('dist'),dist); 
+  glow=on; gl.uniform1f(U('power'),0.002+0.998*glow);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
